@@ -23,6 +23,7 @@ import { PET_HOMES, homeFor } from './data.js';
 import { uid } from './save.js';
 import { BerryTrees, makeBerryMesh, BERRY_NAMES } from './berries.js';
 import { Dandelions, makeDandelionMesh } from './dandelions.js';
+import { SeaTown, makeAirpad, SEA, SEA_PAD, FOREST_PAD, isSea } from './seaside.js';
 import { Baseball, MINI_GAMES } from './minigames.js';
 import { SAPLING_WATER, MAGPIE_COLORS } from './data.js';
 import { Wildlife } from './wildlife.js';
@@ -152,6 +153,13 @@ function startGame() {
   G.world.setWindows(S.windows);
   G.berries = new BerryTrees(G.world, S);
   G.dand = new Dandelions(G.world, S);
+  // 26.11.29 E : 바닷가 마을과 두 마을의 비행장
+  G.sea = new SeaTown(G.forest, S);
+  G.place = 'forest';
+  const fpad = makeAirpad('✈️ 비행기 타는 곳 (바닷가 마을로)');
+  fpad.position.set(FOREST_PAD.x, height(FOREST_PAD.x, FOREST_PAD.z), FOREST_PAD.z);
+  outline(fpad, 0.04, 0x3a4a3a, 0.1);
+  G.world.group.add(fpad);
   G.weather = new Weather(G.forest);
   G.weather.onChange = k => { const w = WEATHERS[k]; toast(`${w.icon} 날씨가 바뀌었어요 : ${w.name}`); };
   G.dn = new DayNight(G.forest, G.world, S.clock);
@@ -494,6 +502,7 @@ function leaveVisit() {
 }
 // 지도
 function mapPanel() {
+  if (G.place === 'sea') { toast('🗺️ 지도는 숲 마을에서 볼 수 있어요'); return; }
   openPanel('🗺️ 지도', body => {
     const cv = document.createElement('canvas'); cv.width = 520; cv.height = 520;
     cv.style.cssText = 'width:min(320px,62vh);height:min(320px,62vh);display:block;margin:0 auto;border-radius:50%';
@@ -740,6 +749,7 @@ onPress($('btn-context'), () => {
   else if (c === 'exit') exitHouse();
   else if (c === 'exitVisit') leaveVisit();
   else if (c === 'wake') wakeUp();
+  else if (c === 'flyS' || c === 'flyF') flyTrip();
   else if (c && c.startsWith('bell:')) ringBell(+c.slice(5));
 });
 
@@ -1350,7 +1360,7 @@ input.handlers.tap = (x, y) => {
   const scene = G.mode === 'house' ? G.house.scene : G.forest;
   const petRoots = G.pets.filter(p => p.scene === scene && p.sub !== 'carried').map(p => p.root);
   const targets = [...petRoots];
-  let birdRoots = [], wildRoots = [];
+  let birdRoots = [], wildRoots = [], seaRoots = [];
   if (G.mode === 'house') {
     if (G.house.bowlMesh) targets.push(G.house.bowlMesh);
     if (!G.deco) {
@@ -1362,7 +1372,8 @@ input.handlers.tap = (x, y) => {
       targets.push(...G.house.items.filter(i => i.userData.kind === 'nest')); // 둥지 : 알 놓기, 톡톡 하면 알 들기
     }
     if (G.deco) targets.push(...G.house.items);
-  } else { wildRoots = [...G.wild.tapTargets(), ...G.berries.tapTargets(), ...G.dand.tapTargets()]; targets.push(...wildRoots); }
+  } else if (G.place === 'sea') { seaRoots = G.sea.tapTargets(); targets.push(...seaRoots); }
+  else { wildRoots = [...G.wild.tapTargets(), ...G.berries.tapTargets(), ...G.dand.tapTargets()]; targets.push(...wildRoots); }
   if (G.mode === 'house' && !G.deco) targets.push(...G.house.items.filter(i => i.userData.kind === 'sapling'));
   const now = performance.now();
   // 두 번째 톡은 동물이 움직여도 같은 자리면 같은 대상으로
@@ -1412,6 +1423,13 @@ input.handlers.tap = (x, y) => {
     if (G.carry) { toast('먼저 들고 있는 걸 내려놓아요'); return; }
     const fam = G.ducks.take(G.ducks.famOfMesh(o));
     if (fam && pickUp({ kind: 'duck', obj: fam.mom, babies: fam.babies })) { moveCarryTo(G.house.scene); toast(fam.babies.length ? '오리를 안았어요. 아기 오리들이 따라와요 🦆' : '오리를 안았어요 🦆'); persist(); }
+    return;
+  }
+  if (seaRoots.includes(o)) {
+    const at = o.getWorldPosition(new THREE.Vector3());
+    if (!near(at, 5)) { toast('조금 더 가까이 가요'); return; }
+    if (o.userData.chest) { sfx.happy(); toast(G.sea.openChest() ? '✨ 보물 상자를 열었어요! 반짝이는 진주가 들어 있어요' : '보물 상자를 닫았어요'); return; }
+    if (o.userData.clam && G.sea.pickClam(o)) { sfx.place(); toast(`🐚 조개를 주웠어요! (모두 ${S.shells}개)`); persist(); }
     return;
   }
   if (wildRoots.includes(o) && G.wild.isDuck(o)) {
@@ -1571,10 +1589,17 @@ function frame() {
     G.camPitch = clamp(G.camPitch + look.dy * 0.004, 0.05, 1.2);
     p.update(dt, mv, G.camYaw, G.world);
     pushFromAnimals(G.forest, G.wild.groundCircles());
+    if ((G.place === 'sea') !== isSea(p.pos.x)) setPlace(isSea(p.pos.x) ? 'sea' : 'forest'); // 친구 집에서 돌아올 때 등
     G.world.update(dt, G.t, night);
-    G.berries.update(dt, G.t);
-    G.dand.update(dt, G.t);
-    G.wild.update(dt, p);
+    if (G.place === 'sea') {
+      G.world.fireflies.visible = false;
+      G.sea.update(dt, G.t, night);
+      G.wild.update(dt, FAR); // 숲 동물은 계속 (친구들이 숲에 있을 수 있음)
+    } else {
+      G.berries.update(dt, G.t);
+      G.dand.update(dt, G.t);
+      G.wild.update(dt, p);
+    }
     if (G.friends) G.friends.update(dt, night);
     updateCarry();
     G.floatF.update(dt);
@@ -1589,7 +1614,7 @@ function frame() {
     camRay.origin.copy(camTarget);
     camRay.direction.copy(camera.position).sub(camTarget);
     const camLen = camRay.direction.length(); camRay.direction.normalize();
-    for (const bx of G.world.boxes) {
+    for (const bx of (G.place === 'sea' ? G.sea.boxes : G.world.boxes)) {
       camBox.min.set(bx.x0 - 0.3, -1, bx.z0 - 0.3); camBox.max.set(bx.x1 + 0.3, 6, bx.z1 + 0.3);
       const h = camRay.intersectBox(camBox, camHit);
       if (h) { const d = h.distanceTo(camTarget); if (d < camLen) camera.position.copy(camTarget).addScaledVector(camRay.direction, Math.max(1.2, d)); }
@@ -1617,7 +1642,9 @@ function frame() {
     const vd = G.world.villaDoor, nearVilla = vd && !p.riding && Math.hypot(p.pos.x - vd.x, p.pos.z - vd.z) < 3;
     let bell = null;
     if (!p.riding && G.friends) for (const [sl, h] of Object.entries(G.world.friendHouses)) if (Math.hypot(p.pos.x - h.door.x, p.pos.z - h.door.z) < 3) bell = 'bell:' + sl;
-    setContext(nearDoor ? 'enter' : nearVilla ? 'enterVilla' : bell);
+    const pad = G.place === 'sea' ? { x: SEA.x + SEA_PAD.x, z: SEA.z + SEA_PAD.z } : FOREST_PAD;
+    const nearPad = !p.flying && !G.flyTrip && Math.hypot(p.pos.x - pad.x, p.pos.z - pad.z) < 3.6;
+    setContext(nearDoor ? 'enter' : nearVilla ? 'enterVilla' : nearPad ? (G.place === 'sea' ? 'flyF' : 'flyS') : bell);
     renderer.render(G.forest, camera);
   } else if (G.mode === 'visit' && G.visit) {
     // 친구 집 (보기만)
@@ -1741,6 +1768,41 @@ function canopyClear() {
     c.lerpVectors(camTarget, c.clone(), Math.max(0.5, lo * 0.95));
   }
 }
+// ───────── 비행기로 마을 옮겨 가기 (26.11.29 E) ─────────
+// 한 번에 한 마을만 그림. 5초 동안 하늘을 나는 화면을 보여 주고 그 사이에 옮김
+function setPlace(pl) {
+  G.place = pl;
+  const sea = pl === 'sea';
+  G.sea.setVisible(sea);
+  G.world.group.visible = !sea;
+  G.wild.group.visible = !sea;
+}
+function flyTrip() {
+  if (G.flyTrip) return;
+  const toSea = G.place !== 'sea';
+  if (G.player.riding) G.player.removeVehicle();
+  G.flyTrip = true;
+  setContext(null);
+  const ov = $('flight');
+  ov.querySelector('.fl-text').textContent = toSea ? '🏖️ 바닷가 마을로 날아가요!' : '🌳 숲 마을로 날아가요!';
+  ov.classList.add('on');
+  sfx.happy();
+  setTimeout(() => {
+    setPlace(toSea ? 'sea' : 'forest');
+    const p = G.player;
+    const x = toSea ? SEA.x + SEA_PAD.x : FOREST_PAD.x, z = toSea ? SEA.z + SEA_PAD.z + 4.5 : FOREST_PAD.z - 4.5;
+    p.pos.set(x, height(x, z), z); p.vy = 0; p.speed = 0;
+    p.yaw = toSea ? 0 : Math.PI; G.camYaw = toSea ? Math.PI : 0; G.camPitch = 0.35;
+    camTarget.set(p.pos.x, p.pos.y + 1.3, p.pos.z);
+    walkers().forEach((pet, i) => { pet.pos.set(x + 1.2 - i * 0.8, height(x, z), z + (toSea ? -1 : 1)); });
+    if (G.carry && G.carry.babies) G.carry.babies.forEach((m, i) => m.position.set(x, height(x, z), z - 0.6 - i * 0.4));
+    persist();
+  }, 2500);
+  setTimeout(() => {
+    ov.classList.remove('on'); G.flyTrip = false; refreshButtons();
+    toast(toSea ? '🏖️ 바닷가 마을에 왔어요! 등대, 방파제, 갯벌을 구경해요' : '🌳 숲 마을로 돌아왔어요', 3500);
+  }, 5000);
+}
 function setContext(c) {
   if (G.context === c) return;
   G.context = c;
@@ -1748,7 +1810,7 @@ function setContext(c) {
   if (!c) { b.style.display = 'none'; return; }
   b.style.display = '';
   const bf = c.startsWith('bell:') && G.friends ? G.friends.bySlot(+c.slice(5)) : null;
-  b.textContent = c === 'enter' ? `🏠 ${S.profile.houseName} 들어가기` : c === 'enterVilla' ? '🌿 별장 들어가기' : c === 'wake' ? '☀️ 일어나기' : bf ? `🔔 ${bf.name}네 초인종` : '🚪 나가기';
+  b.textContent = c === 'enter' ? `🏠 ${S.profile.houseName} 들어가기` : c === 'enterVilla' ? '🌿 별장 들어가기' : c === 'wake' ? '☀️ 일어나기' : c === 'flyF' ? '✈️ 숲 마을로 날아가기' : c === 'flyS' ? '✈️ 바닷가 마을로 날아가기' : bf ? `🔔 ${bf.name}네 초인종` : '🚪 나가기';
 }
 
 resize();
@@ -1759,4 +1821,4 @@ frame();
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 테스트용 핸들 (개발자 도구에서 사용)
-window.__T = { hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel, amHost, visitFriend, leaveVisit, ringBell, mapPanel, wakeUp };
+window.__T = { renderer, flyTrip, setPlace, hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel, amHost, visitFriend, leaveVisit, ringBell, mapPanel, wakeUp };

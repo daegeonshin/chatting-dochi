@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { toon, outline, castAll, GFX, waterMat, TIME } from './look.js';
 import { mat, mesh, seeded, makeLabel, clamp } from './utils.js';
 import { COLORS7, paletteHex } from './data.js';
+import { seaHeight, seaCollide, SEA, isSea } from './seaside.js';
 
 export const WORLD_R = 112;
 export const VILLAGE = { x: 0, z: 0, r: 34 }; // 26.11.29 마을 넓힘 (24 → 34)
@@ -35,6 +36,7 @@ export function pathDist(x, z) {
 
 // 땅 높이
 export function height(x, z) {
+  if (isSea(x)) return seaHeight(x - SEA.x, z - SEA.z); // 26.11.29 E : 바닷가 마을 (먼 동쪽)
   let flat = 1;
   for (const zn of ZONES) flat = Math.min(flat, smooth(zn.r, zn.r + 16, dZone(zn, x, z)));
   flat = Math.min(flat, smooth(2, 9, pathDist(x, z)));
@@ -564,6 +566,7 @@ export class World {
 
   // 충돌 처리 (원 + 상자 + 연못 + 세계 경계)
   collide(pos, rad, allowWater = false, skipObstacles = false) {
+    if (isSea(pos.x)) return seaCollide(pos, rad, allowWater, skipObstacles);
     const near = skipObstacles ? [] : this.circles;
     for (let i = 0; i < near.length; i++) {
       const c = near[i];
