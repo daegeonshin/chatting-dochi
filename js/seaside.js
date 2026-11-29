@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { outline, castAll, GFX, waterMat, toon } from './look.js';
 import { mesh, makeLabel, seeded, clamp } from './utils.js';
-import { mergeGeos } from './world.js';
+import { mergeGeos, height as worldHeight } from './world.js';
 
-// 26.11.29 E : 바닷가 마을. 숲과 같은 장면의 먼 동쪽(x + 320)에 짓고, 한 번에 한 마을만 보이게 함
-// 땅 높이와 충돌은 world.js의 height(), collide()가 x 값으로 알아서 바닷가 쪽을 부름
+// 26.11.29 E : 바닷가 마을. 숲 동쪽 산고개 너머(x + 290)에 이어 붙임. 걸어서도, 비행기로도 넘어감
+// 땅 높이와 충돌은 world.js의 height(), collide()가 x 값으로 알아서 바닷가 쪽을 부름. 고개를 벗어나면 한 마을만 그림
 // 북쪽이 마을, 남쪽(+z)이 바다. 동쪽 곶 위에 등대, 서쪽에 갯벌과 절벽, 바다 쪽에 방파제, 선착장, 작은 무인도
-export const SEA = { x: 320, z: 0 };
-export const isSea = x => x > 200;
+export const SEA = { x: 290, z: 0 };
+export const isSea = x => x > 165;
 const WY = -0.4; // 바닷물 높이
 const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -17,8 +17,6 @@ const BREAKWATER = { x0: -23, x1: -18, z0: 12, z1: 82, y: 1.0 };
 const DOCK = [{ x0: 8, x1: 11.5, z0: 12, z1: 42, y: 0.55 }, { x0: 2, x1: 20, z0: 40, z1: 43.5, y: 0.55 }];
 const PIERS = [BREAKWATER, ...DOCK];
 const ISLAND = { x: -46, z: 94, r: 11 };
-export const SEA_PAD = { x: 0, z: -42 };   // 바닷가 마을 비행장 (마을 좌표)
-export const FOREST_PAD = { x: 0, z: 27 }; // 숲 마을 비행장 (숲 좌표, 광장 남쪽)
 
 const flatK = x => sm(-74, -64, x) * sm(-26, -36, x);   // 갯벌 (서쪽 바닷가)
 const capeK = x => sm(46, 60, x);                        // 동쪽 곶
@@ -69,7 +67,8 @@ export function seaCollide(pos, rad, allowWater = false, skipObstacles = false) 
       }
     }
   }
-  let lx = clamp(pos.x - SEA.x, -112, 112), lz = clamp(pos.z - SEA.z, -74, 128);
+  let lx = clamp(pos.x - SEA.x, -130, 112), lz = clamp(pos.z - SEA.z, -74, 128);
+  if (lx < -112) lz = clamp(lz, -60, 60); // 숲으로 넘어가는 산 (고갯길이 가장 낮음)
   if (!allowWater) {
     const prev = lastOk.get(pos);
     if (!walkable(lx, lz)) {
@@ -194,31 +193,6 @@ function boat(color, sail = false) {
   }
   return g;
 }
-function parasol(c) {
-  const g = new THREE.Group();
-  const pole = mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.3, 6), 0xffffff); pole.position.y = 1.15; g.add(pole);
-  for (let i = 0; i < 8; i++) {
-    const seg = mesh(new THREE.ConeGeometry(1.4, 0.6, 8, 1, true, i * Math.PI / 4, Math.PI / 4), i % 2 ? 0xffffff : c);
-    seg.position.y = 2.4; g.add(seg);
-  }
-  const tb = mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.08, 12), 0xffffff); tb.position.y = 0.75; g.add(tb);
-  const leg = mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.75, 6), 0xdddddd); leg.position.y = 0.37; g.add(leg);
-  for (const s of [-1, 1]) { const ch = mesh(BOX(0.45, 0.45, 0.45), c); ch.position.set(s * 0.95, 0.22, 0); g.add(ch); }
-  return g;
-}
-
-// 비행장 (숲과 바닷가 마을에 하나씩)
-export function makeAirpad(text) {
-  const g = new THREE.Group();
-  const pad = mesh(new THREE.CylinderGeometry(3.2, 3.4, 0.12, 24), 0x9aa3ad); pad.position.y = 0.06; g.add(pad);
-  const ring = mesh(new THREE.TorusGeometry(2.7, 0.08, 4, 32), 0xffffff); ring.rotation.x = Math.PI / 2; ring.position.y = 0.13; g.add(ring);
-  for (const x of [-0.6, 0.6]) { const b = mesh(BOX(0.25, 0.04, 1.8), 0xffffff); b.position.set(x, 0.14, 0); g.add(b); }
-  const hb = mesh(BOX(1.2, 0.04, 0.25), 0xffffff); hb.position.set(0, 0.14, 0); g.add(hb);
-  const pole = mesh(new THREE.CylinderGeometry(0.06, 0.06, 3, 6), 0xffffff); pole.position.set(3.8, 1.5, -1); g.add(pole);
-  const sock = mesh(new THREE.ConeGeometry(0.3, 1.2, 8, 1, true), 0xff7a2a); sock.rotation.z = Math.PI / 2; sock.position.set(4.4, 2.8, -1); g.add(sock);
-  const lb = makeLabel(text, '#ffffff', 'rgba(60,120,200,0.9)'); lb.position.set(0, 3.6, -2.6); lb.scale.multiplyScalar(1.2); g.add(lb);
-  return g;
-}
 
 // 같은 재질끼리 하나로 합치기 (그리는 횟수를 줄여 폰에서 가볍게)
 function bake(group) {
@@ -270,20 +244,20 @@ export class SeaTown {
   label(parent, text, x, y, z, color = '#ffffff', bg = 'rgba(40,110,180,0.88)', s = 1) { const lb = makeLabel(text, color, bg); lb.position.set(x, y, z); lb.scale.multiplyScalar(s * 2.2); parent.add(lb); return lb; }
 
   buildGround() {
-    const W = 300, D = 260, segX = 150, segZ = 130;
-    const g = new THREE.PlaneGeometry(W, D, segX, segZ); g.rotateX(-Math.PI / 2); g.translate(0, 0, 30);
+    const W = 300, D = 300, segX = 150, segZ = 150;
+    const g = new THREE.PlaneGeometry(W, D, segX, segZ); g.rotateX(-Math.PI / 2); g.translate(0, 0, 10);
     const pos = g.attributes.position, col = new Float32Array(pos.count * 3);
     const c = new THREE.Color(), r = this.r;
     const C = { grass: new THREE.Color(0x9fd873), grass2: new THREE.Color(0x8ccc66), sand: new THREE.Color(0xf6e3b0), wet: new THREE.Color(0xdcc490), mud: new THREE.Color(0x8d7b66), rock: new THREE.Color(0xa89f94), stone: new THREE.Color(0xe9dfcf), under: new THREE.Color(0xc8b88e) };
     for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = pos.getZ(i), h = seaHeight(x, z);
+      const x = pos.getX(i), z = pos.getZ(i), h = worldHeight(x + SEA.x, z + SEA.z); // 숲 땅과 이음매가 맞게
       pos.setY(i, h);
       const sz = shoreZ(x);
       const slope = Math.abs(seaHeight(x + 1, z) - seaHeight(x - 1, z)) + Math.abs(seaHeight(x, z + 1) - seaHeight(x, z - 1));
       if (h < -0.3) c.copy(C.under);
       else if (flatK(x) > 0.5 && z > sz - 21 && z < sz + 1) c.copy(C.mud).offsetHSL(0, 0, (r() - 0.5) * 0.04);
       else if (slope > 2.2) c.copy(C.rock);
-      else if (z > sz - 13 && Math.hypot(x - ISLAND.x, z - ISLAND.z) > ISLAND.r + 3) c.copy(z > sz - 3 ? C.wet : C.sand);
+      else if (z > sz - 13 && h < 1.6 && Math.hypot(x - ISLAND.x, z - ISLAND.z) > ISLAND.r + 3) c.copy(z > sz - 3 ? C.wet : C.sand); // 높은 산비탈은 모래로 칠하지 않음
       else if (Math.hypot(x - ISLAND.x, z - ISLAND.z) < ISLAND.r + 3) c.copy(C.sand);
       else if ((Math.abs(z - 1) < 2.6 && Math.abs(x) < 62) || Math.hypot(x, z + 6) < 7.5 || (Math.abs(x) < 1.8 && z < -6 && z > -40)) c.copy(C.stone);
       else c.copy(r() < 0.5 ? C.grass : C.grass2).offsetHSL(0, 0, (r() - 0.5) * 0.05);
@@ -294,9 +268,9 @@ export class SeaTown {
     this.ground = new THREE.Mesh(g, toon({ vertexColors: true }));
     this.ground.userData.keep = true; this.ground.userData.noOutline = true;
     this.group.add(this.ground);
-    const wg = new THREE.PlaneGeometry(900, 700); wg.rotateX(-Math.PI / 2);
+    const wg = new THREE.PlaneGeometry(650, 700); wg.rotateX(-Math.PI / 2);
     this.water = new THREE.Mesh(wg, waterMat());
-    this.water.position.set(0, WY, 280); this.water.userData.keep = true; this.water.userData.noOutline = true;
+    this.water.position.set(175, WY, 280); // 숲 쪽(마을 좌표 -150 서쪽)으로는 물을 깔지 않음 this.water.userData.keep = true; this.water.userData.noOutline = true;
     this.group.add(this.water);
   }
 
@@ -334,14 +308,6 @@ export class SeaTown {
       this.boats.push({ m: b, ph: r() * 6 });
       this.circle(x, z, 1.6);
     }
-    // 조선소 : 큰 창고, 받침 위의 배, 바다로 내려가는 경사로
-    const yard = building({ w: 11, d: 8, h: 5, wall: 0x9fb4c8, roof: 0x52657a, flat: true, door: 0x5a6a7a });
-    const bigDoor = mesh(BOX(5, 3.6, 0.1), 0x6a7a8a); bigDoor.position.set(0, 1.8, 4.05); yard.add(bigDoor);
-    this.put(st, yard, 34, -2); this.box(34, -2, 11, 8);
-    this.label(this.group, '🛠️ 조선소', 34, 7.2, 2.2);
-    const cradle = mesh(BOX(2.4, 0.8, 3.6), 0x8a6240); this.put(st, cradle, 34, 8, 0.4);
-    const yb = boat(0x5ab0e0); this.put(st, yb, 34, 8, 1.0, Math.PI / 2 + 0.0); this.box(34, 8, 5, 3);
-    const ramp = mesh(BOX(4, 0.3, 14), 0xc9c3b8); ramp.position.set(34, -0.2, 19); ramp.rotation.x = 0.08; st.add(ramp);
     // 등대 : 동쪽 곶 위, 마을에서 가장 높은 곳
     const lx = 82, lz = 40, ly = seaHeight(lx, lz);
     const base = mesh(new THREE.CylinderGeometry(3, 3.3, 1.2, 16), 0xd8d2c8); base.position.set(lx, ly + 0.6, lz); st.add(base);
@@ -367,47 +333,10 @@ export class SeaTown {
     const bar = mesh(BOX(1.8, 0.2, 0.2), 0x3a4a6a); bar.position.y = 3.7; anchorG.add(bar);
     const arc = mesh(new THREE.TorusGeometry(1.1, 0.16, 6, 16, Math.PI), 0x3a4a6a); arc.rotation.z = Math.PI; arc.position.y = 1.9; anchorG.add(arc);
     this.put(st, anchorG, 0, -6); this.circle(0, -6, 2);
-    // 수산시장 : 줄무늬 지붕 아래 생선 진열대
-    const mk = new THREE.Group();
-    for (const x of [-7.5, -2.5, 2.5, 7.5]) for (const z of [-3, 3]) { const p = mesh(new THREE.CylinderGeometry(0.15, 0.15, 3.6, 6), 0xffffff); p.position.set(x, 1.8, z); mk.add(p); }
-    for (let i = 0; i < 8; i++) { const s = mesh(BOX(2, 0.25, 7.4), i % 2 ? 0xffffff : 0x3a8ad8); s.position.set(-7 + i * 2, 3.7, 0); s.rotation.z = (i % 2 ? -1 : 1) * 0.0; mk.add(s); }
-    for (const z of [-1.4, 1.6]) {
-      const tb = mesh(BOX(13, 0.9, 1.2), 0xb8c4cc); tb.position.set(0, 0.45, z); mk.add(tb);
-      const ice = mesh(BOX(12.6, 0.12, 1.0), 0xf2fbff); ice.position.set(0, 0.95, z); mk.add(ice);
-      for (let i = 0; i < 14; i++) { const f = mesh(new THREE.SphereGeometry(0.2, 8, 5), [0xb8c8d8, 0xff8a6a, 0x9ab0c0][i % 3]); f.scale.set(2.2, 0.6, 0.9); f.position.set(-6 + i * 0.9, 1.07, z + (r() - 0.5) * 0.3); mk.add(f); }
-    }
-    this.put(st, mk, -32, -8); this.box(-32, -9.4, 13, 1.2); this.box(-32, -6.4, 13, 1.2);
-    this.label(this.group, '🐟 수산시장', -32, 5.4, -8);
-    // 어판장 : 방파제 옆, 생선 상자를 쌓아 두는 곳
-    const fp = new THREE.Group();
-    const slab = mesh(BOX(10, 0.3, 6), 0xd6d0c4); slab.position.y = 0.15; fp.add(slab);
-    for (let i = 0; i < 14; i++) { const cr = crate([0x3a7fd0, 0xd04a3a, 0x2fa38a][i % 3]); cr.position.set(-4 + (i % 5) * 1.9, 0.6 + Math.floor(i / 5) * 0.62, -1.5 + (i % 2) * 0.9); fp.add(cr); }
-    const scale = mesh(BOX(1.2, 1, 1), 0x8a9aa8); scale.position.set(3.5, 0.8, 1.6); fp.add(scale);
-    this.put(st, fp, -32, 6); this.box(-32, 5, 9, 2.4);
-    this.label(this.group, '🦐 어판장', -32, 3.4, 8);
     // 낚시 그물 말리는 곳
     const net = mesh(BOX(4, 1.6, 0.06), 0x3a6a5a); this.put(st, net, -40, 4, 1.0);
     for (const x of [-42, -38]) { const p = mesh(new THREE.CylinderGeometry(0.08, 0.08, 2, 6), 0x8a6240); this.put(st, p, x, 4, 1); }
-    // 해변 카페 + 파라솔
-    const cafe = building({ w: 6, d: 4.5, h: 3.2, wall: 0xffe3ea, roof: 0xff7aa0, roofH: 1.3 });
-    const awn = mesh(BOX(6.4, 0.15, 1.6), 0xff9ab8); awn.position.set(0, 2.6, 2.9); awn.rotation.x = 0.25; cafe.add(awn);
-    this.put(st, cafe, -4, -11); this.box(-4, -11, 6, 4.5);
-    this.label(this.group, '☕ 해변 카페', -4, 6.2, -9);
-    for (const [x, z, c] of [[-10, 12, 0xff6a8a], [-5, 13.5, 0x3ab0e0], [0, 12, 0xffc23a]]) { this.put(st, parasol(c), x, z); this.circle(x, z, 0.7); }
-    // 빙수 가게 : 지붕 위 커다란 빙수
-    const ice = building({ w: 5, d: 4, h: 3, wall: 0xffffff, roof: 0x6ed6c0, flat: true });
-    const bowl = mesh(new THREE.CylinderGeometry(1.1, 0.6, 0.8, 14), 0x6ab8ff); bowl.position.set(0, 3.8, 0); ice.add(bowl);
-    const snow = mesh(new THREE.SphereGeometry(1.05, 14, 10), 0xffffff); snow.scale.y = 0.9; snow.position.set(0, 4.5, 0); ice.add(snow);
-    const bean = mesh(new THREE.SphereGeometry(0.4, 10, 8), 0xc0405a); bean.position.set(0, 5.35, 0); ice.add(bean);
-    this.put(st, ice, 8, -11); this.box(8, -11, 5, 4);
-    this.label(this.group, '🍧 빙수 가게', 8, 6.6, -9);
-    // 낚시 용품점 : 지붕 위 큰 낚싯대
-    const fish = building({ w: 6, d: 5, h: 3.4, wall: 0xffe9a0, roof: 0x3aa06a, roofH: 1.4 });
-    const rod = mesh(new THREE.CylinderGeometry(0.06, 0.1, 5, 6), 0x5a3a2a); rod.position.set(1.5, 6, 0); rod.rotation.z = -0.7; fish.add(rod);
-    const fishSign = mesh(new THREE.SphereGeometry(0.4, 10, 6), 0xff8a3a); fishSign.scale.set(1.8, 1, 0.5); fishSign.position.set(3.4, 5.2, 0); fish.add(fishSign);
-    this.put(st, fish, 21, -11); this.box(21, -11, 6, 5);
-    this.label(this.group, '🎣 낚시 용품점', 21, 7.8, -9);
-    // 어부의 집 (흰 벽, 파란 지붕)과 민박집
+    // 어부의 집 (흰 벽, 파란 지붕). 상점은 따님이 요청할 때 하나씩 지음 (26.11.29 DG님)
     const homes = [[-54, -10, 0x3d7fd6], [-46, -26, 0x2f6fb8], [-26, -28, 0x3aa6b0], [30, -26, 0x3d7fd6], [42, -12, 0x2f6fb8], [-60, -30, 0x3aa6b0]];
     homes.forEach(([x, z, roof], i) => {
       const hm = building({ w: 6, d: 5, h: 3, wall: i % 2 ? 0xffffff : 0xf4f0e8, roof, roofH: 1.5, door: 0x3a6ab0 });
@@ -415,12 +344,12 @@ export class SeaTown {
       if (i === 0) this.label(this.group, '🏠 어부의 집', x, 6, z + 2);
       const cr = crate(); this.put(st, cr, x + 3.6, z + 2.2);
     });
-    const inn = building({ w: 9, d: 6, h: 6, wall: 0xffffff, roof: 0x2a62c0, roofH: 2, floors: 2, door: 0x3a6ab0 });
-    this.put(st, inn, 13, -27); this.box(13, -27, 9, 6);
-    this.label(this.group, '🛏️ 바다 민박', 13, 9.6, -25);
-    // 비행장
-    const pad = makeAirpad('✈️ 비행기 타는 곳 (숲 마을로)');
-    this.put(this.group, pad, SEA_PAD.x, SEA_PAD.z);
+    // 고갯길 표지판 (숲 마을 쪽)
+    const sign = new THREE.Group();
+    const post = mesh(new THREE.CylinderGeometry(0.1, 0.1, 2.2, 6), 0x8a6240); post.position.y = 1.1; sign.add(post);
+    const board = mesh(BOX(1.8, 0.6, 0.1), 0xfff4e0); board.position.y = 2; sign.add(board);
+    this.put(st, sign, -72, -14);
+    this.label(this.group, '⬅️ 🌳 숲 마을 (산고개 너머)', -72, 3.4, -14, '#5a7a3a', 'rgba(255,255,255,0.92)', 0.9);
     // 가로등과 벤치 (바닷가 길)
     for (let x = -50; x <= 50; x += 14) {
       const lp = mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.2, 6), 0x3a4a6a); this.put(st, lp, x, 4.2, 1.6);
@@ -433,14 +362,12 @@ export class SeaTown {
     const r = this.r;
     // 바닷가 야자수
     for (let x = -28; x <= 46; x += 7.5) {
-      if (x > -14 && x < 3) continue; // 카페 파라솔 자리
       const z = shoreZ(x) - 11 + r() * 2;
       this.put(st, palm(r), x, z); this.circle(x, z, 0.4);
     }
     // 마을 뒤 언덕의 둥근 나무
     for (let i = 0; i < 46; i++) {
       const x = -100 + r() * 200, z = -48 - r() * 24;
-      if (Math.abs(x - SEA_PAD.x) < 9 && z > -50) continue;
       this.put(st, roundTree(r), x, z, -0.2); this.circle(x, z, 0.5);
     }
     // 곶과 서쪽 절벽의 바위, 암초

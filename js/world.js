@@ -35,8 +35,16 @@ export function pathDist(x, z) {
 }
 
 // 땅 높이
+// 26.11.29 E : 숲 동쪽 산고개 너머로 바닷가 마을이 이어짐. x 125~165에서 두 땅을 섞고, 고개 길(z -40~12)은 낮춤
 export function height(x, z) {
-  if (isSea(x)) return seaHeight(x - SEA.x, z - SEA.z); // 26.11.29 E : 바닷가 마을 (먼 동쪽)
+  let h = x < 125 ? forestH(x, z) : x > 165 ? seaHeight(x - SEA.x, z - SEA.z) : forestH(x, z) + (seaHeight(x - SEA.x, z - SEA.z) - forestH(x, z)) * smooth(125, 165, x);
+  if (x > 98 && x < 228 && z > -46 && z < 16) {
+    const k = smooth(98, 114, x) * smooth(228, 206, x) * smooth(-46, -36, z) * smooth(16, 8, z);
+    h += (3.2 + 0.6 * Math.sin(x * 0.11) - h) * k;
+  }
+  return h;
+}
+function forestH(x, z) {
   let flat = 1;
   for (const zn of ZONES) flat = Math.min(flat, smooth(zn.r, zn.r + 16, dZone(zn, x, z)));
   flat = Math.min(flat, smooth(2, 9, pathDist(x, z)));
@@ -567,6 +575,7 @@ export class World {
   // 충돌 처리 (원 + 상자 + 연못 + 세계 경계)
   collide(pos, rad, allowWater = false, skipObstacles = false) {
     if (isSea(pos.x)) return seaCollide(pos, rad, allowWater, skipObstacles);
+    if (Math.hypot(pos.x, pos.z) > WORLD_R - 1 && pos.x > 90) { pos.z = Math.max(-60, Math.min(60, pos.z)); return this.collideObstacles(pos, rad, skipObstacles); } // 동쪽 산 : 바닷가 마을로 넘어감 (고갯길이 가장 낮음)
     const near = skipObstacles ? [] : this.circles;
     for (let i = 0; i < near.length; i++) {
       const c = near[i];
@@ -591,6 +600,20 @@ export class World {
     if (dc > WORLD_R - 1) { pos.x *= (WORLD_R - 1) / dc; pos.z *= (WORLD_R - 1) / dc; }
   }
 
+  collideObstacles(pos, rad, skip) {
+    if (skip) return;
+    for (const c of this.circles) { const dx = pos.x - c.x, dz = pos.z - c.z, rr = c.r + rad; if (Math.abs(dx) > rr || Math.abs(dz) > rr) continue; const d2 = dx * dx + dz * dz; if (d2 < rr * rr && d2 > 1e-6) { const d = Math.sqrt(d2), k = (rr - d) / d; pos.x += dx * k; pos.z += dz * k; } }
+  }
+  // 26.11.29 E : 고개 근처에서는 먼 숲 물건을 그리지 않음 (바닷가 쪽에서 숲 전체가 한눈에 들어올 때 무거워서)
+  cullFar(px, pz, on) {
+    const box = new THREE.Box3(), v = new THREE.Vector3();
+    for (const c of this.group.children) {
+      if (c.userData.cullR === undefined) { box.setFromObject(c); c.userData.cullR = box.isEmpty() ? 0 : box.getSize(v).length() / 2; box.getCenter(v); c.userData.cullC = [v.x, v.z]; }
+      const r = c.userData.cullR, cc = c.userData.cullC;
+      const hide = on && r < 40 && Math.hypot(cc[0] - px, cc[1] - pz) > 95 + r;
+      if (!!c.userData.culled !== hide) { c.userData.culled = hide; c.traverse(o => o.layers.set(hide ? 1 : 0)); }
+    }
+  }
   height(x, z) { return height(x, z); }
 
   // 올라탈 나무 (잎이 낮은 소나무는 빼고)

@@ -23,7 +23,7 @@ import { PET_HOMES, homeFor } from './data.js';
 import { uid } from './save.js';
 import { BerryTrees, makeBerryMesh, BERRY_NAMES } from './berries.js';
 import { Dandelions, makeDandelionMesh } from './dandelions.js';
-import { SeaTown, makeAirpad, SEA, SEA_PAD, FOREST_PAD, isSea } from './seaside.js';
+import { SeaTown, SEA, isSea } from './seaside.js';
 import { Baseball, MINI_GAMES } from './minigames.js';
 import { SAPLING_WATER, MAGPIE_COLORS } from './data.js';
 import { Wildlife } from './wildlife.js';
@@ -153,13 +153,12 @@ function startGame() {
   G.world.setWindows(S.windows);
   G.berries = new BerryTrees(G.world, S);
   G.dand = new Dandelions(G.world, S);
-  // 26.11.29 E : 바닷가 마을과 두 마을의 비행장
+  // 26.11.29 E : 숲 동쪽 산고개 너머 바닷가 마을 (걸어서, 비행기로 넘어감)
   G.sea = new SeaTown(G.forest, S);
   G.place = 'forest';
-  const fpad = makeAirpad('✈️ 비행기 타는 곳 (바닷가 마을로)');
-  fpad.position.set(FOREST_PAD.x, height(FOREST_PAD.x, FOREST_PAD.z), FOREST_PAD.z);
-  outline(fpad, 0.04, 0x3a4a3a, 0.1);
-  G.world.group.add(fpad);
+  const sign = makeLabel('🏖️ 바닷가 마을 ➡️ (산고개 너머)', '#2a6ab0', 'rgba(255,255,255,0.92)');
+  sign.position.set(100, height(100, -14) + 3, -14); sign.scale.multiplyScalar(1.8);
+  G.world.group.add(sign);
   G.weather = new Weather(G.forest);
   G.weather.onChange = k => { const w = WEATHERS[k]; toast(`${w.icon} 날씨가 바뀌었어요 : ${w.name}`); };
   G.dn = new DayNight(G.forest, G.world, S.clock);
@@ -749,7 +748,7 @@ onPress($('btn-context'), () => {
   else if (c === 'exit') exitHouse();
   else if (c === 'exitVisit') leaveVisit();
   else if (c === 'wake') wakeUp();
-  else if (c === 'flyS' || c === 'flyF') flyTrip();
+
   else if (c && c.startsWith('bell:')) ringBell(+c.slice(5));
 });
 
@@ -1589,7 +1588,7 @@ function frame() {
     G.camPitch = clamp(G.camPitch + look.dy * 0.004, 0.05, 1.2);
     p.update(dt, mv, G.camYaw, G.world);
     pushFromAnimals(G.forest, G.wild.groundCircles());
-    if ((G.place === 'sea') !== isSea(p.pos.x)) setPlace(isSea(p.pos.x) ? 'sea' : 'forest'); // 친구 집에서 돌아올 때 등
+    updatePlace(p.pos.x);
     G.world.update(dt, G.t, night);
     if (G.place === 'sea') {
       G.world.fireflies.visible = false;
@@ -1642,9 +1641,7 @@ function frame() {
     const vd = G.world.villaDoor, nearVilla = vd && !p.riding && Math.hypot(p.pos.x - vd.x, p.pos.z - vd.z) < 3;
     let bell = null;
     if (!p.riding && G.friends) for (const [sl, h] of Object.entries(G.world.friendHouses)) if (Math.hypot(p.pos.x - h.door.x, p.pos.z - h.door.z) < 3) bell = 'bell:' + sl;
-    const pad = G.place === 'sea' ? { x: SEA.x + SEA_PAD.x, z: SEA.z + SEA_PAD.z } : FOREST_PAD;
-    const nearPad = !p.flying && !G.flyTrip && Math.hypot(p.pos.x - pad.x, p.pos.z - pad.z) < 3.6;
-    setContext(nearDoor ? 'enter' : nearVilla ? 'enterVilla' : nearPad ? (G.place === 'sea' ? 'flyF' : 'flyS') : bell);
+    setContext(nearDoor ? 'enter' : nearVilla ? 'enterVilla' : bell);
     renderer.render(G.forest, camera);
   } else if (G.mode === 'visit' && G.visit) {
     // 친구 집 (보기만)
@@ -1768,40 +1765,18 @@ function canopyClear() {
     c.lerpVectors(camTarget, c.clone(), Math.max(0.5, lo * 0.95));
   }
 }
-// ───────── 비행기로 마을 옮겨 가기 (26.11.29 E) ─────────
-// 한 번에 한 마을만 그림. 5초 동안 하늘을 나는 화면을 보여 주고 그 사이에 옮김
-function setPlace(pl) {
+// ───────── 숲과 바닷가 마을 (26.11.29 E) ─────────
+// 고개 근처(x 90~230)에서는 두 마을을 같이 그리고, 벗어나면 한 마을만 그림
+function updatePlace(x) {
+  const fv = x < 230, sv = x > 90;
+  G.cullT = (G.cullT || 0) - 1;
+  if (G.cullT <= 0) { G.cullT = 20; const near = x > 100 && x < 230; if (near || G.culling) { G.world.cullFar(x, G.player.pos.z, near); G.culling = near; } }
+  if (G.sea.group.visible !== sv) G.sea.setVisible(sv);
+  if (G.world.group.visible !== fv) { G.world.group.visible = fv; G.wild.group.visible = fv; }
+  const pl = isSea(x) ? 'sea' : 'forest';
+  if (G.place === pl) return;
   G.place = pl;
-  const sea = pl === 'sea';
-  G.sea.setVisible(sea);
-  G.world.group.visible = !sea;
-  G.wild.group.visible = !sea;
-}
-function flyTrip() {
-  if (G.flyTrip) return;
-  const toSea = G.place !== 'sea';
-  if (G.player.riding) G.player.removeVehicle();
-  G.flyTrip = true;
-  setContext(null);
-  const ov = $('flight');
-  ov.querySelector('.fl-text').textContent = toSea ? '🏖️ 바닷가 마을로 날아가요!' : '🌳 숲 마을로 날아가요!';
-  ov.classList.add('on');
-  sfx.happy();
-  setTimeout(() => {
-    setPlace(toSea ? 'sea' : 'forest');
-    const p = G.player;
-    const x = toSea ? SEA.x + SEA_PAD.x : FOREST_PAD.x, z = toSea ? SEA.z + SEA_PAD.z + 4.5 : FOREST_PAD.z - 4.5;
-    p.pos.set(x, height(x, z), z); p.vy = 0; p.speed = 0;
-    p.yaw = toSea ? 0 : Math.PI; G.camYaw = toSea ? Math.PI : 0; G.camPitch = 0.35;
-    camTarget.set(p.pos.x, p.pos.y + 1.3, p.pos.z);
-    walkers().forEach((pet, i) => { pet.pos.set(x + 1.2 - i * 0.8, height(x, z), z + (toSea ? -1 : 1)); });
-    if (G.carry && G.carry.babies) G.carry.babies.forEach((m, i) => m.position.set(x, height(x, z), z - 0.6 - i * 0.4));
-    persist();
-  }, 2500);
-  setTimeout(() => {
-    ov.classList.remove('on'); G.flyTrip = false; refreshButtons();
-    toast(toSea ? '🏖️ 바닷가 마을에 왔어요! 등대, 방파제, 갯벌을 구경해요' : '🌳 숲 마을로 돌아왔어요', 3500);
-  }, 5000);
+  if (G.mode === 'forest') toast(pl === 'sea' ? '🏖️ 바닷가 마을에 왔어요! 등대, 방파제, 갯벌을 구경해요' : '🌳 숲 마을로 돌아왔어요', 3500);
 }
 function setContext(c) {
   if (G.context === c) return;
@@ -1810,7 +1785,7 @@ function setContext(c) {
   if (!c) { b.style.display = 'none'; return; }
   b.style.display = '';
   const bf = c.startsWith('bell:') && G.friends ? G.friends.bySlot(+c.slice(5)) : null;
-  b.textContent = c === 'enter' ? `🏠 ${S.profile.houseName} 들어가기` : c === 'enterVilla' ? '🌿 별장 들어가기' : c === 'wake' ? '☀️ 일어나기' : c === 'flyF' ? '✈️ 숲 마을로 날아가기' : c === 'flyS' ? '✈️ 바닷가 마을로 날아가기' : bf ? `🔔 ${bf.name}네 초인종` : '🚪 나가기';
+  b.textContent = c === 'enter' ? `🏠 ${S.profile.houseName} 들어가기` : c === 'enterVilla' ? '🌿 별장 들어가기' : c === 'wake' ? '☀️ 일어나기' :  bf ? `🔔 ${bf.name}네 초인종` : '🚪 나가기';
 }
 
 resize();
@@ -1821,4 +1796,4 @@ frame();
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 테스트용 핸들 (개발자 도구에서 사용)
-window.__T = { renderer, flyTrip, setPlace, hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel, amHost, visitFriend, leaveVisit, ringBell, mapPanel, wakeUp };
+window.__T = { renderer, updatePlace, hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel, amHost, visitFriend, leaveVisit, ringBell, mapPanel, wakeUp };
