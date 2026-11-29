@@ -397,11 +397,14 @@ export class Wildlife {
         // 짝 : 혼자인 까치끼리 만나면 한 마리가 따라다님
         if (!mp.partner && mp.timer < 1 && Math.random() < dt * 0.5) {
           const other = this.magpies.find(o => o !== mp && !o.remote && !o.partner && o.state === 'perch' && !o.sheltered && o.m.position.distanceTo(m.position) < 35);
-          if (other && Math.random() < 0.4) { mp.partner = other; other.partner = mp; mp.leader = true; other.leader = false; mp.paired = 0; other.paired = 0; }
+          if (other && Math.random() < (mp.mine || other.mine ? 0.8 : 0.4)) { mp.partner = other; other.partner = mp; mp.leader = true; other.leader = false; mp.paired = 0; other.paired = 0; }
         }
         if (mp.partner) mp.paired += dt;
         // 둥지 : 짝이 된 지 오래되면 나무에 둥지를 틀고 알을 낳음
-        if (mp.leader && !mp.nest && mp.paired > 70 && this.nests.length < 2 && mp.tree && mp.tree.type !== 'pine' && !this.nests.some(n => n.tree === mp.tree)) this.buildNest(mp);
+        // 26.11.29 B : 내보낸 내 까치도 숲에 둥지를 틀 수 있음 (내 둥지는 따로 3개까지, 저장됨)
+        const mineP = !!(mp.mine || (mp.partner && mp.partner.mine));
+        const room = mineP ? this.nests.filter(n => n.mine).length < 3 : this.nests.filter(n => !n.mine).length < 2;
+        if (mp.leader && !mp.nest && mp.paired > (mineP ? 40 : 70) && room && mp.tree && mp.tree.type !== 'pine' && !mp.tree.berry && !this.nests.some(n => n.tree === mp.tree)) this.buildNest(mp);
         if (mp.timer <= 0) {
           mp.timer = mp.nest ? rand(5, 10) : rand(6, 16);
           if (!mp.leader && mp.partner) continue; // 따라가는 까치는 리더를 따라감
@@ -438,14 +441,12 @@ export class Wildlife {
     }
     for (const n of this.nests) {
       n.group.visible = true;
-      if (n.built < 1) { n.built = Math.min(1, n.built + dt / 25); n.group.scale.setScalar(0.3 + n.built * 0.7); if (n.built >= 1) n.layAt = this.t + rand(15, 30); }
-      else if (n.eggs.length === 0 && this.t > n.layAt) {
+      if (n.built < 1) { n.built = Math.min(1, n.built + dt / 25); n.group.scale.setScalar(0.3 + n.built * 0.7); if (n.built >= 1) { n.layAt = this.t + rand(15, 30); if (n.mine) n.layWall = Date.now() + (n.layAt - this.t) * 1000; } }
+      else if (n.eggs.length === 0 && (n.mine ? Date.now() > (n.layWall || 0) : this.t > n.layAt)) {
         const cnt = 1 + Math.floor(Math.random() * 3);
-        for (let i = 0; i < cnt; i++) {
-          const e = makeEgg(); e.position.set((i - (cnt - 1) / 2) * 0.17, 0.06, (i % 2) * 0.06);
-          e.userData.wildEgg = n; n.group.add(e); n.eggs.push(e);
-        }
-        n.layAt = Infinity;
+        this.addEggs(n, cnt);
+        n.layAt = Infinity; n.layWall = Infinity;
+        if (n.mine) this.mineNestsChanged('eggs', n);
       }
     }
   }
@@ -457,9 +458,34 @@ export class Wildlife {
     g.scale.setScalar(0.3);
     this.group.add(g);
     const n = { id: this.newId(), tree: tr, group: g, eggs: [], built: 0, layAt: Infinity, color: breedColor(mp.color, mp.partner.color), perch: pos.clone().add(new THREE.Vector3(0.45, 0, 0)) };
+    const owner = mp.mine ? mp : (mp.partner.mine ? mp.partner : null);
+    if (owner) { n.mine = owner.mine; n.name = owner.name || '내 까치'; }
     this.nests.push(n);
     mp.nest = n; mp.partner.nest = n;
+    if (n.mine) this.mineNestsChanged('built', n);
     return n;
+  }
+  addEggs(n, cnt) {
+    for (let i = 0; i < cnt; i++) {
+      const e = makeEgg(); e.position.set((i - (cnt - 1) / 2) * 0.17, 0.06, (i % 2) * 0.06);
+      e.userData.wildEgg = n; n.group.add(e); n.eggs.push(e);
+    }
+  }
+  // 내 까치 둥지 저장 : [{ x, y, z, tx, tz, color, eggs, layWall, name, mine }]
+  mineNests() {
+    const f = v => Math.round(v * 100) / 100;
+    return this.nests.filter(n => n.mine && !n.remote).map(n => ({ x: f(n.group.position.x), y: f(n.group.position.y), z: f(n.group.position.z), tx: n.tree.x, tz: n.tree.z, color: n.color, eggs: n.eggs.length, layWall: Number.isFinite(n.layWall) ? n.layWall : 0, name: n.name, mine: n.mine }));
+  }
+  mineNestsChanged(why, n) { if (this.ctx.onMineNests) this.ctx.onMineNests(why, n); }
+  restoreNests(list) {
+    for (const s of list || []) {
+      const tr = this.world.trees.find(t => Math.abs(t.x - s.tx) < 0.01 && Math.abs(t.z - s.tz) < 0.01);
+      if (!tr || this.nests.some(n => n.tree === tr)) continue;
+      const g = makeNestMesh(); g.position.set(s.x, s.y, s.z); this.group.add(g);
+      const n = { id: this.newId(), tree: tr, group: g, eggs: [], built: 1, layAt: Infinity, layWall: s.eggs ? Infinity : (s.layWall || Date.now()), color: s.color || 'black', perch: new THREE.Vector3(s.x + 0.45, s.y - 0.05, s.z), mine: s.mine || 'x', name: s.name || '내 까치' };
+      this.addEggs(n, Math.max(0, Math.min(3, s.eggs | 0)));
+      this.nests.push(n);
+    }
   }
 
   update(dt, player) {
@@ -506,9 +532,9 @@ export class Wildlife {
     this.magpies = this.magpies.filter(x => x.mine);
     for (const fam of this.families) fam.ducks.forEach(d => this.group.remove(d.m));
     this.families = [];
-    for (const n of this.nests) this.group.remove(n.group);
-    this.nests = [];
-    for (const mp of this.magpies) { mp.nest = null; mp.partner = null; }
+    for (const n of this.nests) if (!n.mine || n.remote) this.group.remove(n.group);
+    this.nests = this.nests.filter(n => n.mine && !n.remote); // 내 까치 둥지는 그대로
+    for (const mp of this.magpies) { if (!this.nests.includes(mp.nest)) mp.nest = null; mp.partner = null; }
     if (!on) for (let i = 0; i < 5; i++) this.addMagpie(); // 내가 맡으면 까치 다시 날아옴
   }
   applyRemote(str) {
@@ -558,7 +584,7 @@ export class Wildlife {
     const seenN = new Set();
     for (const r of rows(N)) {
       const id = r[0]; seenN.add(id);
-      let ne = this.nests.find(x => x.id === id);
+      let ne = this.nests.find(x => x.id === id && x.remote);
       if (!ne) { const g = makeNestMesh(); this.group.add(g); ne = { id, group: g, eggs: [], remote: true }; this.nests.push(ne); }
       ne.group.position.set(n(r[1]), n(r[2]), n(r[3])); ne.group.scale.setScalar(0.3 + Math.min(1, n(r[6])) * 0.7);
       ne.color = /^[a-z]{2,10}$/.test(r[4]) ? r[4] : 'black';
@@ -710,7 +736,8 @@ export class Wildlife {
     const n = e.userData.wildEgg; if (!n) return null;
     if (n.remote) { n.group.remove(e); n.eggs = n.eggs.filter(x => x !== e); this.forget(n.id); this.tell({ k: 'take', id: n.id }); return { kind: 'magpie', color: n.color }; }
     n.group.remove(e); n.eggs = n.eggs.filter(x => x !== e);
-    if (n.eggs.length === 0) n.layAt = this.t + rand(200, 320); // 다 가져가면 몇 분 뒤 또 낳음
+    if (n.eggs.length === 0) { n.layAt = this.t + rand(200, 320); if (n.mine) n.layWall = Date.now() + (n.layAt - this.t) * 1000; } // 다 가져가면 몇 분 뒤 또 낳음
+    if (n.mine) this.mineNestsChanged('take', n);
     return { kind: 'magpie', color: n.color };
   }
   takeBird(m) {

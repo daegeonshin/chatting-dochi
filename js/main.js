@@ -22,6 +22,7 @@ import { makeEgg } from './wildlife.js';
 import { PET_HOMES, homeFor } from './data.js';
 import { uid } from './save.js';
 import { BerryTrees, makeBerryMesh, BERRY_NAMES } from './berries.js';
+import { Dandelions, makeDandelionMesh } from './dandelions.js';
 import { Baseball, MINI_GAMES } from './minigames.js';
 import { SAPLING_WATER, MAGPIE_COLORS } from './data.js';
 import { Wildlife } from './wildlife.js';
@@ -150,6 +151,7 @@ function startGame() {
   G.world = new World(G.forest, S.profile);
   G.world.setWindows(S.windows);
   G.berries = new BerryTrees(G.world, S);
+  G.dand = new Dandelions(G.world, S);
   G.weather = new Weather(G.forest);
   G.weather.onChange = k => { const w = WEATHERS[k]; toast(`${w.icon} 날씨가 바뀌었어요 : ${w.name}`); };
   G.dn = new DayNight(G.forest, G.world, S.clock);
@@ -168,7 +170,14 @@ function startGame() {
     onYardChange: n => { S.yardSparrows = n; persist(); },
     others: () => forestFriends(),
     sendEv: ev => { if (G.net) G.net.wildEvent(ev); },
+    // 26.11.29 B : 내보낸 내 까치의 숲 둥지 (저장)
+    onMineNests: (why, n) => {
+      S.freeNests = G.wild.mineNests(); persist();
+      if (why === 'built') toast(`🪺 ${n.name}(이)가 숲에 둥지를 틀었어요!`, 3500);
+      else if (why === 'eggs' && G.mode === 'forest') toast(`🥚 ${n.name}의 숲 둥지에 알이 생겼어요`, 3200);
+    },
   });
+  G.wild.restoreNests(S.freeNests);
   G.avatar = new Avatar(S.profile);
   G.player = new Player(G.avatar);
   G.floatF = new Floaters(G.forest);
@@ -239,6 +248,7 @@ const walkers = () => G.pets.filter(p => p.mode === 'walk' && p.sub !== 'carried
 const mainWalker = () => { const w = walkers(); return w.find(p => p === G.walkPet) || w[w.length - 1] || null; };
 
 function setMode(m) {
+  if (G.carry) G.carry.warned = false;
   G.mode = m;
   const inHouse = m === 'house';
   $('deco-bar').classList.toggle('hidden', !inHouse);
@@ -539,7 +549,7 @@ function waterSapling(item) {
 }
 
 // ───────── 안고 다니기 ─────────
-// G.carry : { kind: 'pet', pet } | { kind: 'wild', obj, data } | { kind: 'home', obj, view } | { kind: 'egg', obj, data } | { kind: 'homes', obj, views }
+// G.carry : { kind: 'pet', pet } | { kind: 'wild', obj, data } | { kind: 'home', obj, view } | { kind: 'egg', obj, data, view? } | { kind: 'homes', obj, views } | { kind: 'dandelion', obj }
 function pickUp(c) {
   if (G.carry) { toast('먼저 들고 있는 걸 내려놓아요'); return false; }
   if (G.player.riding) { toast('탈것에서 내려서 안아요'); return false; }
@@ -589,10 +599,22 @@ function dropCarry() {
   const c = G.carry; if (!c) return;
   const inHouse = G.mode === 'house';
   if (c.kind === 'egg') {
-    if (!inHouse) { toast('알은 집에 가져가서 둥지에 놓아요 🪺'); return; }
+    if (!inHouse) {
+      // 26.11.29 B : 밖에 둔 알은 사라짐 (한 번 더 눌러야 내려놓음)
+      if (!c.warned) { c.warned = true; refreshButtons(); toast('밖에 두면 알이 사라져요 🥚 집 둥지에 놓아 줘요. 그래도 놓으려면 한 번 더 눌러요', 3800); return; }
+      if (c.obj.parent) c.obj.parent.remove(c.obj);
+      if (c.view) G.birds.remove(c.view.b);
+      G.carry = null; G.avatar.holding = false; sfx.place();
+      toast('알을 밖에 두었더니 사라졌어요 🥚'); refreshButtons(); persist(); return;
+    }
     const nest = nearestNest();
     if (!nest) { toast('둥지가 없어요. 꾸미기에서 🪺 둥지를 놓아 주세요'); return; }
     placeEgg(nest); return;
+  }
+  if (c.kind === 'dandelion') {
+    if (c.obj.parent) c.obj.parent.remove(c.obj);
+    G.carry = null; G.avatar.holding = false; sfx.place();
+    toast('민들레를 내려놓았어요 🌼'); refreshButtons(); return;
   }
   if (c.kind === 'berry') {
     if (c.obj.parent) c.obj.parent.remove(c.obj);
@@ -664,10 +686,11 @@ function nearestNest() {
 }
 function placeEgg(nest) {
   const c = G.carry;
-  if (c.obj.parent) c.obj.parent.remove(c.obj);
-  G.birds.addEgg(c.data.color, nest.userData.data.uid);
+  let left = 10;
+  if (c.view) { G.birds.moveEgg(c.view, nest.userData.data.uid); left = G.birds.minsLeft(c.view.b); } // 집 알을 다른 둥지로
+  else { if (c.obj.parent) c.obj.parent.remove(c.obj); G.birds.addEgg(c.data.color, nest.userData.data.uid); }
   G.carry = null; G.avatar.holding = false; sfx.place();
-  toast('둥지에 알을 놓았어요 🪺 10분 뒤에 아기 까치가 태어나요', 3500);
+  toast(`둥지에 알을 놓았어요 🪺 ${left}분 뒤에 아기 까치가 태어나요`, 3500);
   refreshButtons();
 }
 
@@ -682,7 +705,7 @@ function refreshButtons() {
   const sp = $('btn-special');
   const wk = G.pets && mainWalker();
   $('btn-drop').style.display = G.carry ? '' : 'none';
-  if (G.carry) $('btn-drop').textContent = G.carry.kind === 'egg' ? '🪺 둥지에 놓기' : G.carry.kind === 'berry' ? '⬇️ 열매 버리기' : '⬇️ 내려놓기';
+  if (G.carry) $('btn-drop').textContent = G.carry.kind === 'egg' ? (G.mode === 'house' ? '🪺 둥지에 놓기' : G.carry.warned ? '⚠️ 진짜 내려놓기' : '⬇️ 내려놓기') : G.carry.kind === 'berry' ? '⬇️ 열매 버리기' : G.carry.kind === 'dandelion' ? '⬇️ 민들레 버리기' : '⬇️ 내려놓기';
   if (wk && G.mode === 'forest') { sp.style.display = ''; sp.textContent = wk.specialLabel(); sp.style.width = 'auto'; sp.style.padding = '0 14px'; sp.style.borderRadius = '29px'; sp.style.fontSize = '16px'; }
   else sp.style.display = 'none';
 }
@@ -1336,10 +1359,10 @@ input.handlers.tap = (x, y) => {
       targets.push(...Object.values(G.house.wins).map(w => w.group));
       targets.push(...(G.house.doorMeshes || []).map(d => d.root));
       targets.push(...G.ducks.tapTargets());
-      if (G.carry && G.carry.kind === 'egg') targets.push(...G.house.items.filter(i => i.userData.kind === 'nest'));
+      targets.push(...G.house.items.filter(i => i.userData.kind === 'nest')); // 둥지 : 알 놓기, 톡톡 하면 알 들기
     }
     if (G.deco) targets.push(...G.house.items);
-  } else { wildRoots = [...G.wild.tapTargets(), ...G.berries.tapTargets()]; targets.push(...wildRoots); }
+  } else { wildRoots = [...G.wild.tapTargets(), ...G.berries.tapTargets(), ...G.dand.tapTargets()]; targets.push(...wildRoots); }
   if (G.mode === 'house' && !G.deco) targets.push(...G.house.items.filter(i => i.userData.kind === 'sapling'));
   const now = performance.now();
   // 두 번째 톡은 동물이 움직여도 같은 자리면 같은 대상으로
@@ -1365,7 +1388,21 @@ input.handlers.tap = (x, y) => {
     const v = G.birds.viewOfRoot(o);
     if (!v) return;
     if (G.carry && G.carry.kind === 'berry' && v.b.kind === 'magpie' && v.b.stage !== 'egg') { useBerryOn(col => G.birds.dye(v.b, col), v.b.name || '까치'); return; }
-    if (v.b.stage === 'egg') { toast(`아기 까치가 태어나기까지 ${Math.max(1, Math.ceil(10 - (Date.now() - v.b.placedAt) / 60000))}분 남았어요 🥚`); return; }
+    if (G.carry && G.carry.kind === 'dandelion') {
+      if (v.b.kind === 'magpie' && v.b.stage === 'baby') {
+        if (v.b.forever) { toast(`${v.b.name || '아기 까치'}(은)는 벌써 계속 아기예요 🌼`); return; }
+        if (G.carry.obj.parent) G.carry.obj.parent.remove(G.carry.obj);
+        G.carry = null; G.avatar.holding = false; refreshButtons();
+        G.birds.keepBaby(v.b); sfx.happy();
+        toast(`🌼 ${v.b.name || '아기 까치'}(은)는 이제 계속 아기 까치로 남아요`, 3500); persist();
+      } else toast('민들레는 아기 까치에게만 줄 수 있어요 🌼');
+      return;
+    }
+    if (v.b.stage === 'egg') {
+      // 26.11.29 B : 두 번 톡톡 하면 알 들기 (다른 둥지로 옮길 수 있음)
+      if (dbl) { if (pickUp({ kind: 'egg', obj: v.root, view: v, data: { color: v.b.color } })) { G.birds.take(v); G.birds.layoutEggs(); toast('알을 들었어요 🥚 둥지를 톡 누르거나 🪺 둥지에 놓기', 3200); } return; }
+      toast(`아기 까치가 태어나기까지 ${G.birds.minsLeft(v.b)}분 남았어요 🥚 두 번 톡톡 하면 들 수 있어요`); return;
+    }
     if (dbl) { if (pickUp({ kind: 'home', obj: v.root, view: v })) { G.birds.take(v); toast(`${v.b.name || '새'}(을)를 안았어요 🤗`); } }
     else { sfx.tweet(0.06); G.floatH.add('💗', v.root.position.clone().add(new THREE.Vector3(0, 0.6, 0)), 0.4); }
     return;
@@ -1401,6 +1438,16 @@ input.handlers.tap = (x, y) => {
       if (!near(o.position, 8)) { toast('까치에게 조금 더 가까이 가요'); return; }
       useBerryOn(col => G.wild.dye(o, col), '까치'); return;
     }
+    if (o.userData.dandelion) {
+      if (!near(o.position, 6)) { toast('민들레에 조금 더 가까이 가요 🌼'); return; }
+      if (G.carry) { toast('먼저 들고 있는 걸 내려놓아요'); return; }
+      if (!G.dand.pick(o)) return;
+      const dm = makeDandelionMesh(); G.forest.add(dm);
+      pickUp({ kind: 'dandelion', obj: dm });
+      toast('🌼 민들레를 땄어요! 집에서 아기 까치를 톡 누르면 계속 아기로 남아요', 3800);
+      persist();
+      return;
+    }
     if (o.userData.wildEgg) {
       if (!near(o.getWorldPosition(new THREE.Vector3()), 8)) { toast('알에 조금 더 가까이 가요'); return; }
       if (G.carry) { toast('먼저 들고 있는 걸 내려놓아요'); return; }
@@ -1431,7 +1478,17 @@ input.handlers.tap = (x, y) => {
     return;
   }
   if (G.deco) { G.house.select(o); return; }
-  if (o && o.userData.kind === 'nest' && G.carry && G.carry.kind === 'egg') { placeEgg(o); return; }
+  if (o && o.userData.kind === 'nest') {
+    if (G.carry && G.carry.kind === 'egg') { placeEgg(o); return; }
+    // 알이 작아서 둥지를 눌러도 알을 들 수 있음
+    const eggs = G.birds.viewsOf(b => b.stage === 'egg' && b.nest === o.userData.data.uid);
+    if (!eggs.length) { toast('빈 둥지예요 🪺 숲의 둥지에서 알을 가져와요'); return; }
+    if (!dbl) { toast(`알 ${eggs.length}개 🥚 ${G.birds.minsLeft(eggs[0].b)}분 뒤에 태어나요. 두 번 톡톡 하면 들 수 있어요`); return; }
+    if (G.carry) { toast('먼저 들고 있는 걸 내려놓아요'); return; }
+    const v = eggs[eggs.length - 1];
+    if (pickUp({ kind: 'egg', obj: v.root, view: v, data: { color: v.b.color } })) { G.birds.take(v); G.birds.layoutEggs(); toast('알을 들었어요 🥚 둥지를 톡 누르거나 🪺 둥지에 놓기', 3200); }
+    return;
+  }
   if (o && o.userData.door) { const open = G.house.toggleDoor(o.userData.door); sfx.door(); toast(open ? '문을 열었어요 🚪' : '문을 닫았어요 🚪 동물들이 못 지나가요'); return; }
   if (o && o.userData.win) { toggleWindowTap(o.userData.win); return; }
   if (o && o.userData.kind === 'sapling') { waterSapling(o); return; }
@@ -1516,6 +1573,7 @@ function frame() {
     pushFromAnimals(G.forest, G.wild.groundCircles());
     G.world.update(dt, G.t, night);
     G.berries.update(dt, G.t);
+    G.dand.update(dt, G.t);
     G.wild.update(dt, p);
     if (G.friends) G.friends.update(dt, night);
     updateCarry();

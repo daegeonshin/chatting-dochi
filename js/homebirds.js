@@ -15,12 +15,29 @@ export class HomeBirds {
     this.house = house; this.S = S; this.ctx = ctx; // ctx : { toast, onSave, inHouse(), raining() }
     this.views = new Map(); // uid → { root, model, label, state, ... }
     this.t = 0; this.checkT = 0;
+    // 26.11.29 B : 알 부화와 아기 성장은 게임을 켜 둔 시간(b.age, ms)으로만 셈. 게임을 나가면 멈춤
+    const now = Date.now();
+    for (const b of S.birds || []) {
+      if (typeof b.age === 'number') continue;
+      if (b.stage === 'egg') b.age = Math.max(0, Math.min(now - (b.placedAt || now), EGG_HATCH_MIN * MIN - MIN));
+      else if (b.stage === 'baby') b.age = Math.max(0, Math.min(now - (b.bornAt || now), MAGPIE_GROW_MIN * MIN - MIN));
+    }
+  }
+  // 알이 깨기까지 남은 분
+  minsLeft(b) { return Math.max(1, Math.ceil((EGG_HATCH_MIN * MIN - (b.age || 0)) / MIN)); }
+  // 게임이 켜져 있는 동안만 나이 먹기 (화면이 꺼졌다 돌아오면 그 사이는 세지 않음)
+  tickAge() {
+    const now = Date.now();
+    let d = now - (this.lastNow || now);
+    this.lastNow = now;
+    if (d < 0 || d > 3000) d = 0;
+    for (const b of this.S.birds) if ((b.stage === 'egg' || (b.stage === 'baby' && !b.forever)) && !b.away) b.age = (b.age || 0) + d;
   }
   list() { return this.S.birds; }
   mine() { return this.S.birds.filter(b => b.kind === 'magpie' && !b.guest); }
 
   addEgg(color, nestUid) {
-    const b = { uid: uid(), kind: 'magpie', color, name: '', stage: 'egg', placedAt: Date.now(), nest: nestUid };
+    const b = { uid: uid(), kind: 'magpie', color, name: '', stage: 'egg', placedAt: Date.now(), age: 0, nest: nestUid };
     this.S.birds.push(b); this.ctx.onSave(); return b;
   }
   addBird(kind, color, opts = {}) {
@@ -35,11 +52,13 @@ export class HomeBirds {
     const now = Date.now();
     const msgs = [];
     for (const b of this.S.birds) {
-      if (b.stage === 'egg' && now - b.placedAt >= EGG_HATCH_MIN * MIN) {
-        b.stage = 'baby'; b.bornAt = b.placedAt + EGG_HATCH_MIN * MIN; b.name = b.name || '아기 까치';
+      const v = this.views.get(b.uid);
+      if (v && v.state === 'carried') continue; // 안고 있는 동안은 바뀌지 않음
+      if (b.stage === 'egg' && (b.age || 0) >= EGG_HATCH_MIN * MIN) {
+        b.stage = 'baby'; b.bornAt = now; b.age = 0; b.name = b.name || '아기 까치';
         this.drop(b); msgs.push('🐣 둥지의 알에서 아기 까치가 태어났어요! 꾹 눌러 이름을 지어 줘요');
       }
-      if (b.stage === 'baby' && now - b.bornAt >= MAGPIE_GROW_MIN * MIN) {
+      if (b.stage === 'baby' && !b.forever && (b.age || 0) >= MAGPIE_GROW_MIN * MIN) {
         b.stage = 'adult'; if (b.name === '아기 까치') b.name = '까치';
         this.drop(b); msgs.push(`🐦 ${b.name}(이)가 어른 까치가 되어 날 수 있어요!`);
       }
@@ -57,7 +76,7 @@ export class HomeBirds {
     else model = makeSparrow();
     root.add(model);
     const v = { root, model, b, state: 'idle', timer: rand(1, 3), from: new THREE.Vector3(), to: new THREE.Vector3(), k: 0, dur: 1, yaw: rand(0, 6), ph: Math.random() * 6 };
-    if (b.name && b.stage !== 'egg') { v.label = makeLabel(b.name, '#ffffff', 'rgba(90,110,160,0.85)'); v.label.scale.multiplyScalar(0.6); v.label.position.y = 0.75; root.add(v.label); }
+    if (b.name && b.stage !== 'egg') { v.label = makeLabel((b.forever ? '🌼 ' : '') + b.name, '#ffffff', 'rgba(90,110,160,0.85)'); v.label.scale.multiplyScalar(0.6); v.label.position.y = 0.75; root.add(v.label); }
     root.userData.bird = b;
     this.house.scene.add(root);
     // 시작 자리
@@ -70,11 +89,17 @@ export class HomeBirds {
   placeEgg(v) {
     const nest = this.house.itemByUid(v.b.nest);
     if (!nest) { const s = this.house.randomSpot(); v.root.position.set(s.x, 0.1, s.z); return; }
-    const eggsHere = this.S.birds.filter(x => x.stage === 'egg' && x.nest === v.b.nest);
+    const eggsHere = this.S.birds.filter(x => x.stage === 'egg' && x.nest === v.b.nest && !(this.views.get(x.uid) && this.views.get(x.uid).state === 'carried'));
     const i = eggsHere.indexOf(v.b);
     const p = this.house.spotOf(nest);
     v.root.position.set(p.x + (i - (eggsHere.length - 1) / 2) * 0.18, p.y + 0.08, p.z + (i % 2) * 0.06);
   }
+  // 둥지마다 알을 나란히 다시 놓기 (알을 옮겼을 때)
+  layoutEggs() { for (const v of this.views.values()) if (v.b.stage === 'egg' && v.state !== 'carried') this.placeEgg(v); }
+  // 알을 다른 둥지로
+  moveEgg(v, nestUid) { v.b.nest = nestUid; v.state = 'idle'; this.layoutEggs(); this.ctx.onSave(); }
+  // 민들레 : 계속 아기로
+  keepBaby(b) { b.forever = true; this.drop(b); this.ctx.onSave(); }
   rename(b, name) { b.name = name; this.drop(b); this.ctx.onSave(); }
   dye(b, color) { b.color = color; this.drop(b); this.ctx.onSave(); }
 
@@ -157,6 +182,7 @@ export class HomeBirds {
   update(dt) {
     this.t += dt; this.checkT -= dt;
     const inHouse = this.ctx.inHouse();
+    this.tickAge();
     if (this.checkT <= 0) {
       this.checkT = 2;
       this.grow();
@@ -170,7 +196,7 @@ export class HomeBirds {
     const st = this.house.winState || {};
     for (const v of this.views.values()) {
       const b = v.b, m = v.model, R = v.root;
-      if (b.stage === 'egg') { m.rotation.z = Math.sin(this.t * 3 + v.ph) * (Date.now() - b.placedAt > (EGG_HATCH_MIN - 1) * MIN ? 0.25 : 0.03); continue; }
+      if (b.stage === 'egg') { m.rotation.z = Math.sin(this.t * 3 + v.ph) * ((b.age || 0) > (EGG_HATCH_MIN - 1) * MIN ? 0.25 : 0.03); continue; }
       if (v.state === 'carried') { if (b.kind === 'magpie') poseMagpie(m, 'perch', this.t + v.ph); continue; }
       const canFly = b.stage === 'adult';
       // 창문은 그 방에 있는 새만 나갈 수 있음 (참새 : 창문 열림, 내 까치 : 창문과 커튼 열림이면 가끔)
