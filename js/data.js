@@ -4,6 +4,26 @@ export const HAIR_STYLES = [
   { id: 'long', name: '길게 푼 머리' },
   { id: 'pony', name: '한 개로 묶은 머리' },
   { id: 'bald', name: '대머리' },
+  { id: 'short', name: '짧은 머리' },
+  { id: 'bob', name: '단발머리' },
+  { id: 'bun', name: '똥머리' },
+  { id: 'pigtail', name: '양갈래 묶음' },
+  { id: 'curly', name: '곱슬머리' },
+];
+// 옷 모양 (26.11.29). code는 친구에게 보낼 때 쓰는 한 글자
+export const OUTFITS = [
+  { id: 'dress', code: 'd', name: '원피스' },
+  { id: 'pants', code: 'p', name: '티셔츠와 바지' },
+  { id: 'skirt', code: 's', name: '블라우스와 치마' },
+  { id: 'overall', code: 'o', name: '멜빵바지' },
+  { id: 'hoodie', code: 'h', name: '후드티' },
+];
+// 집 모양 (26.11.29)
+export const HOUSE_STYLES = [
+  { id: 'basic', code: 'b', name: '기본 집' },
+  { id: 'gable', code: 'g', name: '세모 지붕' },
+  { id: 'dome', code: 'm', name: '버섯 집' },
+  { id: 'castle', code: 'c', name: '성' },
 ];
 export const HAIR_COLORS = [
   { id: 'red', name: '빨강', hex: 0xd9433f },
@@ -12,12 +32,21 @@ export const HAIR_COLORS = [
   { id: 'brown', name: '갈색', hex: 0x7a4a2a },
   { id: 'gray', name: '회색', hex: 0x9b9b9b },
   { id: 'white', name: '흰색', hex: 0xf4f2ec },
+  { id: 'pink', name: '분홍', hex: 0xff8fc0 },
+  { id: 'blue', name: '파랑', hex: 0x5a8fe0 },
+  { id: 'purple', name: '보라', hex: 0x9a6ad0 },
+  { id: 'orange', name: '주황', hex: 0xf08a3a },
+  { id: 'mint', name: '민트', hex: 0x6fd6bf },
 ];
 export const EYE_COLORS = [
   { id: 'darkbrown', name: '진갈색', hex: 0x4a2a12 },
   { id: 'lightbrown', name: '연갈색', hex: 0xa8743a },
   { id: 'blue', name: '파랑', hex: 0x3a7bd5 },
   { id: 'green', name: '초록', hex: 0x3aa35a },
+  { id: 'purple', name: '보라', hex: 0x8a5ad0 },
+  { id: 'gray', name: '회색', hex: 0x7a8088 },
+  { id: 'pink', name: '분홍', hex: 0xe86a9a },
+  { id: 'black', name: '검정', hex: 0x2a2020 },
 ];
 // 집 색과 옷 색
 export const COLORS7 = [
@@ -29,6 +58,27 @@ export const COLORS7 = [
   { id: 'blue', name: '파란색', hex: 0x4a7dff },
   { id: 'white', name: '하얀색', hex: 0xffffff },
 ];
+// 집 색과 옷 색 (26.11.29 늘림). 앞 7개는 COLORS7 그대로 (열매 색과 같은 이름)
+export const PALETTE = [
+  ...COLORS7,
+  { id: 'pink', name: '분홍색', hex: 0xff9ec8 },
+  { id: 'mint', name: '민트색', hex: 0x8fe3c8 },
+  { id: 'orange', name: '주황색', hex: 0xffa64d },
+  { id: 'peach', name: '살구색', hex: 0xffc8a8 },
+  { id: 'coral', name: '산호색', hex: 0xff7f6e },
+  { id: 'lime', name: '연두색', hex: 0xc8ec6a },
+  { id: 'brown', name: '갈색', hex: 0xb07a50 },
+  { id: 'navy', name: '남색', hex: 0x34428a },
+  { id: 'gray', name: '회색', hex: 0xb8b8c0 },
+  { id: 'black', name: '검정색', hex: 0x3a3a44 },
+];
+export const paletteHex = id => (PALETTE.find(c => c.id === id) || PALETTE[0]).hex;
+// 친구에게 보낼 때 : 색 + '.' + 모양 한 글자 (서버 규칙의 12글자 안)
+export const packStyle = (color, list, id) => color + '.' + ((list.find(x => x.id === id) || list[0]).code);
+export function unpackStyle(v, list) {
+  const [c, k] = String(v || '').split('.');
+  return { color: c, style: (list.find(x => x.code === k) || list[0]).id };
+}
 
 export const PETS = [
   { id: 'dog', name: '강아지', emo: '🐶', colors: [['black', '검정', 0x2e2a2b], ['white', '하얀색', 0xfaf8f2]], food: '🦴', foodName: '강아지 사료', special: 'run' },

@@ -3,6 +3,7 @@
 // 주소에 ?netmock=1 을 붙이면 서버 없이 같은 브라우저 탭끼리 시험 (개발용)
 import { FIREBASE_CONFIG } from './firebase-config.js';
 import { cleanChat, cleanName } from './chatfilter.js';
+import { OUTFITS, HOUSE_STYLES, packStyle } from './data.js';
 
 export const MAX_SLOTS = 5;
 const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 헷갈리는 I, O, 0, 1 빼기
@@ -114,7 +115,7 @@ export class Net {
     const p = this.S.profile;
     return {
       name: cleanName(p.name), house: cleanChat(p.houseName).slice(0, 10) || '친구 집',
-      look: { hair: p.hair, hairColor: p.hairColor, eye: p.eye, cloth: p.cloth, houseColor: p.houseColor },
+      look: { hair: p.hair, hairColor: p.hairColor, eye: p.eye, cloth: packStyle(p.cloth, OUTFITS, p.outfit), houseColor: packStyle(p.houseColor, HOUSE_STYLES, p.houseStyle) },
       slot: this.S.room ? this.S.room.slot : 0,
     };
   }

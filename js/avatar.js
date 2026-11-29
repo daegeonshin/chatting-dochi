@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { toon, outline, castAll } from './look.js';
 import { mat, mesh, blobShadow } from './utils.js';
-import { HAIR_COLORS, EYE_COLORS, COLORS7 } from './data.js';
+import { HAIR_COLORS, EYE_COLORS, paletteHex } from './data.js';
 
 const SKIN = 0xffe1cf;
 const S = (r, w = 18, h = 14) => new THREE.SphereGeometry(r, w, h);
@@ -24,31 +24,60 @@ export class Avatar {
 
   build(p) {
     this.model.clear();
-    const cloth = hex(COLORS7, p.cloth);
+    const cloth = paletteHex(p.cloth);
+    const outfit = p.outfit || 'dress';
     const hairC = hex(HAIR_COLORS, p.hairColor);
     const eyeC = hex(EYE_COLORS, p.eye);
     const clothDark = new THREE.Color(cloth).multiplyScalar(0.8).getHex();
     const m = this.model;
 
+    // 옷 모양별 색 : 바지(청바지 색, 옷이 파란 계열이면 진한 회색), 윗옷
+    const denim = ['blue', 'navy', 'sky'].includes(p.cloth) ? 0x4a4a5a : 0x5a78c0;
+    const legC = { pants: denim, hoodie: denim, overall: cloth }[outfit] || SKIN;
+    const top = { overall: 0xffffff, skirt: 0xffffff }[outfit] || cloth;
     // 다리
     this.legs = [-1, 1].map(s => {
       const g = new THREE.Group(); g.position.set(0.12 * s, 0.42, 0);
-      const leg = mesh(new THREE.CylinderGeometry(0.085, 0.08, 0.36, 10), SKIN); leg.position.y = -0.2;
-      const shoe = mesh(S(0.11), 0xd9668f); shoe.scale.set(1, 0.7, 1.35); shoe.position.set(0, -0.37, 0.03);
+      const leg = mesh(new THREE.CylinderGeometry(legC === SKIN ? 0.085 : 0.1, legC === SKIN ? 0.08 : 0.095, 0.36, 10), legC); leg.position.y = -0.2;
+      const shoe = mesh(S(0.11), outfit === 'dress' || outfit === 'skirt' ? 0xd9668f : 0xffffff); shoe.scale.set(1, 0.7, 1.35); shoe.position.set(0, -0.37, 0.03);
       g.add(leg, shoe); m.add(g); return g;
     });
-    // 원피스
-    const dress = mesh(new THREE.CylinderGeometry(0.22, 0.37, 0.52, 18), cloth);
-    dress.position.y = 0.62; m.add(dress);
-    const hem = mesh(new THREE.TorusGeometry(0.36, 0.035, 8, 24), clothDark);
-    hem.rotation.x = Math.PI / 2; hem.position.y = 0.37; m.add(hem);
-    const collar = mesh(new THREE.TorusGeometry(0.17, 0.045, 8, 20), 0xffffff);
-    collar.rotation.x = Math.PI / 2; collar.position.y = 0.88; m.add(collar);
-    const btn = mesh(S(0.035, 8, 6), 0xffffff); btn.position.set(0, 0.74, 0.28); m.add(btn);
+    if (outfit === 'dress') {
+      // 원피스
+      const dress = mesh(new THREE.CylinderGeometry(0.22, 0.37, 0.52, 18), cloth);
+      dress.position.y = 0.62; m.add(dress);
+      const hem = mesh(new THREE.TorusGeometry(0.36, 0.035, 8, 24), clothDark);
+      hem.rotation.x = Math.PI / 2; hem.position.y = 0.37; m.add(hem);
+      const collar = mesh(new THREE.TorusGeometry(0.17, 0.045, 8, 20), 0xffffff);
+      collar.rotation.x = Math.PI / 2; collar.position.y = 0.88; m.add(collar);
+      const btn = mesh(S(0.035, 8, 6), 0xffffff); btn.position.set(0, 0.74, 0.28); m.add(btn);
+    } else {
+      // 윗옷 (몸통)
+      const shirt = mesh(new THREE.CylinderGeometry(0.22, 0.27, 0.36, 18), top); shirt.position.y = 0.72; m.add(shirt);
+      if (outfit === 'skirt') {
+        const sk = mesh(new THREE.CylinderGeometry(0.26, 0.4, 0.26, 20), cloth); sk.position.y = 0.48; m.add(sk);
+        const hem = mesh(new THREE.TorusGeometry(0.39, 0.03, 8, 24), clothDark); hem.rotation.x = Math.PI / 2; hem.position.y = 0.36; m.add(hem);
+        const collar = mesh(new THREE.TorusGeometry(0.17, 0.045, 8, 20), cloth); collar.rotation.x = Math.PI / 2; collar.position.y = 0.88; m.add(collar);
+      } else {
+        // 바지 윗부분 (엉덩이)
+        const hip = mesh(new THREE.CylinderGeometry(0.26, 0.25, 0.2, 18), legC); hip.position.y = 0.5; m.add(hip);
+        if (outfit === 'overall') {
+          const bib = mesh(new THREE.BoxGeometry(0.3, 0.24, 0.06), cloth); bib.position.set(0, 0.68, 0.25); m.add(bib);
+          for (const s of [-1, 1]) { const st = mesh(new THREE.BoxGeometry(0.06, 0.3, 0.05), cloth); st.position.set(0.12 * s, 0.82, 0.22); st.rotation.x = -0.25; m.add(st); const b2 = mesh(S(0.03, 8, 6), 0xffd84d); b2.position.set(0.12 * s, 0.76, 0.29); m.add(b2); }
+        } else if (outfit === 'hoodie') {
+          const hood = mesh(new THREE.TorusGeometry(0.2, 0.08, 8, 20), clothDark); hood.rotation.x = Math.PI / 2 - 0.3; hood.position.set(0, 0.9, -0.05); m.add(hood);
+          const pocket = mesh(new THREE.BoxGeometry(0.26, 0.1, 0.04), clothDark); pocket.position.set(0, 0.64, 0.255); m.add(pocket);
+          for (const s of [-1, 1]) { const str = mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.16, 5), 0xffffff); str.position.set(0.06 * s, 0.8, 0.24); m.add(str); }
+        } else {
+          const collar = mesh(new THREE.TorusGeometry(0.16, 0.035, 8, 20), clothDark); collar.rotation.x = Math.PI / 2; collar.position.y = 0.89; m.add(collar);
+          const star = mesh(S(0.05, 8, 6), 0xffffff); star.scale.set(1, 1, 0.4); star.position.set(0, 0.74, 0.265); m.add(star);
+        }
+      }
+    }
     // 팔
     this.arms = [-1, 1].map(s => {
       const g = new THREE.Group(); g.position.set(0.26 * s, 0.84, 0);
-      const sleeve = mesh(S(0.1), cloth); sleeve.position.y = -0.03;
+      const sleeve = mesh(S(0.1), top); sleeve.position.y = -0.03;
       const arm = mesh(new THREE.CylinderGeometry(0.065, 0.06, 0.32, 8), SKIN); arm.position.y = -0.2;
       const hand = mesh(S(0.08, 10, 8), SKIN); hand.position.y = -0.38;
       g.add(sleeve, arm, hand); g.rotation.z = 0.25 * s; m.add(g); return g;
@@ -80,7 +109,7 @@ export class Avatar {
     // 머리카락
     this.hairBits = [];
     if (p.hair !== 'bald') {
-      const cap = mesh(new THREE.SphereGeometry(0.535, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.56), hairC);
+      const cap = mesh(new THREE.SphereGeometry(0.535, 28, 18, 0, Math.PI * 2, 0, Math.PI * (p.hair === 'short' ? 0.5 : 0.56)), hairC);
       cap.rotation.x = -0.5; head.add(cap);
       for (let i = -2; i <= 2; i++) {
         const a = i * 0.32;
@@ -104,6 +133,31 @@ export class Avatar {
           const b = mesh(S(r, 12, 10), hairC); b.position.set(x, y, z); tail.add(b);
         });
         head.add(tail); this.hairBits.push(tail);
+      } else if (p.hair === 'short') {
+        for (const s of [-1, 1]) { const sb = mesh(S(0.1, 10, 8), hairC); sb.scale.set(0.6, 1.2, 0.9); sb.position.set(0.46 * s, 0.02, 0.05); head.add(sb); }
+      } else if (p.hair === 'bob') {
+        const back = mesh(new THREE.CylinderGeometry(0.55, 0.52, 0.5, 22, 1, true, Math.PI * 0.62, Math.PI * 0.76), toon({ color: hairC, side: THREE.DoubleSide }));
+        back.position.y = -0.12; head.add(back);
+        for (const s of [-1, 1]) { const side = mesh(S(0.16, 12, 10), hairC); side.scale.set(0.6, 1.4, 1); side.position.set(0.47 * s, -0.12, 0.08); head.add(side); }
+        const bot = mesh(new THREE.TorusGeometry(0.5, 0.07, 8, 24, Math.PI * 1.5), hairC); bot.rotation.set(Math.PI / 2, 0, Math.PI * 0.25 + Math.PI); bot.position.y = -0.36; head.add(bot);
+      } else if (p.hair === 'bun') {
+        const bun = mesh(S(0.2, 14, 12), hairC); bun.position.set(0, 0.56, -0.12); head.add(bun);
+        const tie = mesh(new THREE.TorusGeometry(0.13, 0.03, 6, 14), 0xff8fb3); tie.rotation.x = Math.PI / 2 - 0.25; tie.position.set(0, 0.45, -0.1); head.add(tie);
+        this.hairBits.push(bun);
+      } else if (p.hair === 'pigtail') {
+        for (const s of [-1, 1]) {
+          const tail = new THREE.Group(); tail.position.set(0.47 * s, 0.18, -0.12);
+          const tie = mesh(S(0.06, 8, 6), 0xff8fb3); tail.add(tie);
+          [[0.08, -0.06, 0.13], [0.14, -0.22, 0.12], [0.16, -0.38, 0.09], [0.14, -0.5, 0.06]].forEach(([x, y, r]) => { const b = mesh(S(r, 12, 10), hairC); b.position.set(x * s, y, 0); tail.add(b); });
+          head.add(tail); this.hairBits.push(tail);
+        }
+      } else if (p.hair === 'curly') {
+        for (let i = 0; i < 16; i++) {
+          const a = i / 16 * Math.PI * 2, y = i % 2 ? 0.05 : -0.12;
+          if (Math.cos(a) > 0.55) continue; // 얼굴 앞은 비움
+          const c = mesh(S(0.14, 10, 8), hairC); c.position.set(Math.sin(a) * 0.5, y, Math.cos(a) * 0.5); head.add(c);
+        }
+        for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2; const c = mesh(S(0.15, 10, 8), hairC); c.position.set(Math.sin(a) * 0.3, 0.42, Math.cos(a) * 0.3 - 0.05); head.add(c); }
       } else if (p.hair === 'twin') {
         for (const s of [-1, 1]) {
           const braid = new THREE.Group(); braid.position.set(0.43 * s, -0.08, -0.08);

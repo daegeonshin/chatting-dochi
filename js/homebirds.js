@@ -7,8 +7,9 @@ import { sfx } from './audio.js';
 
 const MIN = 60000;
 
-// 집 안의 새 : 내가 키우는 까치(알 → 아기 → 어른), 들어와서 갇힌 참새나 비 피한 손님
-// S.birds : { uid, kind, color, name, stage, placedAt, bornAt, nest, away, awayAt, guest }
+// 집 안의 새 : 내가 키우는 까치(알 → 아기 → 어른), 데려온 참새(손님)
+// S.birds : { uid, kind, color, name, stage, placedAt, bornAt, nest, away, awayAt, awayKey, guest, at }
+// 26.11.29 : 새는 벽과 닫힌 문을 못 지나감(열린 문 가운데로만 다른 방에 감), 창문은 나가기만, 나간 까치는 돌아오지 않음
 export class HomeBirds {
   constructor(house, S, ctx) {
     this.house = house; this.S = S; this.ctx = ctx; // ctx : { toast, onSave, inHouse(), raining() }
@@ -61,7 +62,7 @@ export class HomeBirds {
     this.house.scene.add(root);
     // 시작 자리
     if (b.stage === 'egg') this.placeEgg(v);
-    else if (b.justIn) { root.position.copy(this.house.winSpot(b.justIn)).setY(1.6); delete b.justIn; }
+    else if (b.at && this.house.roomAt(b.at[0], b.at[2])) root.position.set(b.at[0], b.stage === 'adult' ? b.at[1] : 0, b.at[2]); // 있던 방 그대로
     else { const s = this.house.randomSpot(); root.position.set(s.x, 0, s.z); }
     this.views.set(b.uid, v);
     return v;
@@ -118,13 +119,40 @@ export class HomeBirds {
 
   // 들기 : 이 새를 화면에서 떼어 냄 (main이 안고 다님)
   take(v) { v.state = 'carried'; return v; }
-  putBack(v, pos) { v.state = 'idle'; v.timer = rand(1, 2); v.root.position.copy(pos); v.root.position.y = 0; }
+  putBack(v, pos) {
+    v.state = 'idle'; v.timer = rand(1, 2); v.legs = null;
+    v.root.position.copy(pos); v.root.position.y = 0;
+    const r = this.house.roomOf(pos); if (r) this.house.keepIn(v.root.position, r);
+    this.remember(v);
+  }
+  remember(v) { const p = v.root.position; v.b.at = [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2)]; }
 
-  flyOut(v, key) {
-    v.state = 'out'; v.k = 0; v.from.copy(v.root.position); v.to.copy(this.house.winSpot(key)).setY(1.7);
+  // 창문(또는 열린 앞쪽)으로 나감. 같은 방 안에서만 날아가므로 벽을 지나지 않음
+  flyOut(v, key, pos = null) {
+    v.state = 'out'; v.k = 0; v.legs = null; v.from.copy(v.root.position);
+    v.to.copy(pos || this.house.winSpot(key).setY(1.7));
     v.dur = Math.max(0.8, v.from.distanceTo(v.to) / 4);
     v.outKey = key;
   }
+  // 다음 구간 (문 가운데 → 문 가운데 → 목적지)
+  startLeg(v) {
+    const R = v.root;
+    v.from.copy(R.position); v.to.copy(v.legs.shift()); v.k = 0;
+    v.dur = Math.max(0.5, v.from.distanceTo(v.to) / (v.state === 'fly' ? 4 : 0.9));
+    v.arc = v.state === 'fly' ? (v.legs.length || v.door ? 0.25 : 0.9) : 0;
+  }
+  // 메뉴 : 이 방 어른 까치 내보내기 (알과 아기는 그대로)
+  adultsIn(room) {
+    return [...this.views.values()].filter(v => v.b.kind === 'magpie' && !v.b.guest && v.b.stage === 'adult' && v.state !== 'carried' && v.state !== 'out' && this.house.roomOf(v.root.position) === room);
+  }
+  sendOut(room) {
+    const list = this.adultsIn(room);
+    const ex = this.house.exitSpot(room);
+    list.forEach((v, i) => { this.flyOut(v, ex.key, ex.pos.clone().add(new THREE.Vector3((i % 3 - 1) * 0.3, 0, 0))); v.quiet = true; });
+    return list.length;
+  }
+  // 메뉴 : 아기 까치 모두, 참새 모두
+  viewsOf(fn) { return [...this.views.values()].filter(v => v.state !== 'carried' && v.state !== 'out' && fn(v.b)); }
 
   update(dt) {
     this.t += dt; this.checkT -= dt;
@@ -133,35 +161,24 @@ export class HomeBirds {
       this.checkT = 2;
       this.grow();
       this.breed();
-      // 날아간 까치가 가끔 창가로 돌아옴 (창문이 열려 있으면 들어옴)
-      for (const b of this.S.birds) {
-        if (!b.away) continue;
-        if (Date.now() - b.awayAt > 3 * MIN && Math.random() < 0.04) {
-          const key = this.house.anyOpen();
-          if (key || !inHouse) {
-            b.away = false; b.justIn = key || 'b'; this.ctx.onSave();
-            const msg = `🐦 ${b.name || '까치'}(이)가 창가로 돌아왔어요!`;
-            if (inHouse) this.ctx.toast(msg, 3200); else this.pending = (this.pending || []).concat([msg]);
-          }
-        }
-      }
     }
     // 보이게 만들기
     for (const b of this.S.birds) if (!b.away && !this.views.has(b.uid)) this.buildView(b);
     for (const [id, v] of this.views) if (!this.S.birds.includes(v.b) || v.b.away) { this.house.scene.remove(v.root); this.views.delete(id); }
 
     const perches = this.house.perchSpots();
-    const openKey = this.house.anyOpen();          // 창문만 열림
-    const openFull = this.house.anyOpen(true);     // 창문 + 커튼 열림
+    const st = this.house.winState || {};
     for (const v of this.views.values()) {
       const b = v.b, m = v.model, R = v.root;
       if (b.stage === 'egg') { m.rotation.z = Math.sin(this.t * 3 + v.ph) * (Date.now() - b.placedAt > (EGG_HATCH_MIN - 1) * MIN ? 0.25 : 0.03); continue; }
       if (v.state === 'carried') { if (b.kind === 'magpie') poseMagpie(m, 'perch', this.t + v.ph); continue; }
       const canFly = b.stage === 'adult';
-      // 손님 새(참새, 비 피한 까치)는 내가 집에 있을 때 창문이 열리면 날아감
-      if ((b.kind === 'sparrow' || b.guest) && inHouse && openKey && v.state !== 'out' && !(b.guest && this.ctx.raining())) { this.flyOut(v, openKey); }
-      // 내 까치 : 창문과 커튼이 다 열려 있으면 가끔 밖으로
-      else if (b.kind === 'magpie' && !b.guest && canFly && openFull && v.state !== 'out' && Math.random() < dt / 40) { this.flyOut(v, openFull); }
+      // 창문은 그 방에 있는 새만 나갈 수 있음 (참새 : 창문 열림, 내 까치 : 창문과 커튼 열림이면 가끔)
+      if (v.state !== 'out' && canFly) {
+        const keys = this.house.winKeysIn(this.house.roomOf(R.position));
+        if (b.kind === 'sparrow' || b.guest) { const k = keys.find(k => st[k] && st[k].open); if (k) this.flyOut(v, k); }
+        else if (Math.random() < dt / 40) { const k = keys.find(k => st[k] && st[k].open && st[k].cur); if (k) this.flyOut(v, k); }
+      }
 
       if (v.state === 'out') {
         v.k += dt / v.dur; const k = Math.min(1, v.k);
@@ -170,7 +187,7 @@ export class HomeBirds {
         this.flap(v, 'fly');
         if (k >= 1) {
           if (b.kind === 'sparrow' || b.guest) { if (inHouse) this.ctx.toast(b.kind === 'sparrow' ? '🐦 참새가 창문으로 날아갔어요' : '🐦 까치가 창문으로 날아갔어요'); this.remove(b); }
-          else { b.away = true; b.awayAt = Date.now(); this.ctx.onSave(); if (inHouse) this.ctx.toast(`🐦 ${b.name || '까치'}(이)가 창밖으로 날아갔어요. 가끔 돌아와요`, 3200); }
+          else { b.away = true; b.awayAt = Date.now(); b.awayKey = v.outKey; delete b.at; this.ctx.onSave(); if (inHouse && !v.quiet) this.ctx.toast(`🐦 ${b.name || '까치'}(이)가 창밖으로 날아갔어요. 숲에서 만날 수 있어요`, 3200); }
         }
         continue;
       }
@@ -180,22 +197,44 @@ export class HomeBirds {
         if (R.position.y > 0.05 && !canFly && b.kind === 'magpie') R.position.y = Math.max(0, R.position.y - dt * 2);
         if (v.timer <= 0) {
           v.timer = rand(2, 6);
-          v.from.copy(R.position);
-          if (canFly && Math.random() < 0.6 && perches.length) { v.to.copy(pick(perches)); v.state = 'fly'; }
-          else { const s = canFly ? this.house.randomSpot() : this.house.randomSpot(R.position); if (!canFly && this.house.roomOf(s) !== this.house.roomOf(R.position)) { s.x = R.position.x + rand(-1, 1); s.z = R.position.z + rand(-1, 1); this.house.collide(s, 0.2); } v.to.set(s.x, 0, s.z); v.state = canFly ? 'fly' : 'hop'; if (R.position.y > 0.05 && canFly) v.state = 'fly'; }
-          v.k = 0; v.dur = Math.max(0.6, v.from.distanceTo(v.to) / (v.state === 'fly' ? 4 : 0.9));
+          const H = this.house;
+          let here = H.roomOf(R.position);
+          if (!here) { const s = H.randomSpot(); R.position.set(s.x, 0, s.z); here = H.roomOf(R.position); } // 집 밖으로 삐져나갔으면 안으로
+          let target = null, legs = [];
+          if (canFly) {
+            // 75%는 같은 방, 나머지는 열린 문으로 이어진 방
+            const rooms = H.reachableRooms(R.position);
+            const room = Math.random() < 0.75 || rooms.length < 2 ? here : pick(rooms);
+            const ps = perches.filter(q => H.roomOf(q) === room);
+            if (Math.random() < 0.6 && ps.length) target = pick(ps).clone();
+            else { const s = H.spotIn(room); target = new THREE.Vector3(s.x, 0, s.z); }
+            legs = H.birdPath(R.position, target) || [];
+            if (H.roomOf(target) !== here && !legs.length) target = null; // 문이 닫혀 못 감
+          } else {
+            // 아기 까치 : 같은 방 바닥에서 깡충
+            target = new THREE.Vector3(R.position.x + rand(-1, 1), 0, R.position.z + rand(-1, 1));
+            H.collide(target, 0.2); H.keepIn(target, here);
+          }
+          if (target) {
+            v.state = canFly ? 'fly' : 'hop';
+            v.legs = [...legs, target];
+            this.startLeg(v);
+          }
           if (b.kind === 'sparrow' && Math.random() < 0.5) sfx.tweet(0.04);
           if (b.kind === 'magpie' && Math.random() < 0.15) sfx.magpie(0.06);
         }
       } else if (v.state === 'fly' || v.state === 'hop') {
         v.k += dt / v.dur; const k = Math.min(1, v.k);
         R.position.lerpVectors(v.from, v.to, k);
-        if (v.state === 'fly') R.position.y += Math.sin(k * Math.PI) * 0.9;
+        if (v.state === 'fly') R.position.y += Math.sin(k * Math.PI) * (v.arc ?? 0.9);
         else R.position.y = Math.abs(Math.sin(k * Math.PI * Math.max(2, Math.round(v.dur * 3)))) * 0.08;
         const yaw = Math.atan2(v.to.x - v.from.x, v.to.z - v.from.z);
         R.rotation.y = angleLerp(R.rotation.y, yaw, Math.min(1, dt * 8));
-        this.flap(v, v.state === 'fly' ? (k > 0.8 ? 'flare' : 'fly') : 'perch');
-        if (k >= 1) { v.state = 'idle'; v.timer = rand(2, 6); }
+        this.flap(v, v.state === 'fly' ? (k > 0.8 && !(v.legs && v.legs.length) ? 'flare' : 'fly') : 'perch');
+        if (k >= 1) {
+          if (v.legs && v.legs.length) this.startLeg(v);
+          else { v.state = 'idle'; v.timer = rand(2, 6); v.legs = null; this.remember(v); }
+        }
       }
     }
   }

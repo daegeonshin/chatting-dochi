@@ -1,20 +1,24 @@
 import * as THREE from 'three';
 import { toon, outline, castAll, GFX, waterMat, TIME } from './look.js';
 import { mat, mesh, seeded, makeLabel, clamp } from './utils.js';
-import { COLORS7 } from './data.js';
+import { COLORS7, paletteHex } from './data.js';
 
 export const WORLD_R = 112;
-export const VILLAGE = { x: 0, z: 0, r: 24 };
+export const VILLAGE = { x: 0, z: 0, r: 34 }; // 26.11.29 마을 넓힘 (24 → 34)
 export const MEADOW = { x: 58, z: -32, r: 28 };
 export const POND = { x: -52, z: 30, r: 13 };
 export const WATER_Y = -0.35;
-export const HOUSE_POS = { x: 0, z: -16 }; // 내 집 (광장 쪽을 바라봄)
+export const HOUSE_POS = { x: 0, z: -17 }; // 내 집 (광장 쪽을 바라봄)
+export const VILLA_POS = { x: 0, z: -29 }; // 내 별장 비닐하우스 (집 뒤 떨어진 곳)
 // 친구 방의 집 자리 (0번은 방장). 모두 +z(광장 쪽)를 바라보고, 길과 겹치지 않는 평평한 곳
 // 큰 집(가로 10, 세로 8)이 서로 겹치지 않고 길 위에 놓이지 않는 자리
-export const SLOTS = [[0, -16], [-12, -16], [11, -19], [-21, -2], [19, 2]];
+export const SLOTS = [[0, -17], [-14, -17], [13, -21], [-22, -2], [21, 3]];
+// 집 자리마다 별장 비닐하우스 자리 (마을 가장자리, 길과 다른 집에 안 겹치게)
+export const VILLAS = [[0, -29], [-15, -29], [16, -31], [-31, -8], [31, 9]];
+export const VILLA_W = 8, VILLA_D = 5.6;
 export const HOUSE_W = 10, HOUSE_D = 8;
 const HB = { x: HOUSE_W / 2 + 0.2, zb: HOUSE_D / 2 + 0.2, zf: HOUSE_D / 2 + 0.15, door: HOUSE_D / 2 + 1.3 }; // 충돌 상자와 문 앞
-export function setHouseSlot(n) { const p = SLOTS[n] || SLOTS[0]; HOUSE_POS.x = p[0]; HOUSE_POS.z = p[1]; }
+export function setHouseSlot(n) { const p = SLOTS[n] || SLOTS[0]; HOUSE_POS.x = p[0]; HOUSE_POS.z = p[1]; const v = VILLAS[n] || VILLAS[0]; VILLA_POS.x = v[0]; VILLA_POS.z = v[1]; }
 const ZONES = [VILLAGE, MEADOW, POND];
 
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -179,7 +183,8 @@ export class World {
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * Math.PI * 2 + 0.2;
       const x = Math.cos(a) * (VILLAGE.r + 0.5), z = Math.sin(a) * (VILLAGE.r + 0.5);
-      const onLot = SLOTS.some(([sx, sz]) => Math.abs(x - sx) < HOUSE_W / 2 + 2.5 && z > sz - HOUSE_D / 2 - 4 && z < sz + HOUSE_D / 2 + 6); // 집 자리는 비움
+      const onLot = SLOTS.some(([sx, sz]) => Math.abs(x - sx) < HOUSE_W / 2 + 2.5 && z > sz - HOUSE_D / 2 - 4 && z < sz + HOUSE_D / 2 + 6)
+        || VILLAS.some(([sx, sz]) => Math.abs(x - sx) < VILLA_W / 2 + 3 && Math.abs(z - sz) < VILLA_D / 2 + 4); // 집과 별장 자리는 비움
       if (pathDist(x, z) > 4 && !onLot) spots.push({ x, z, deco: true });
     }
 
@@ -203,7 +208,7 @@ export class World {
 
     // 소나무
     const pTrunk = inst(new THREE.CylinderGeometry(0.22, 0.32, 2, 7).translate(0, 1, 0), pines.length);
-    const pLayers = [0, 1, 2].map(k => inst(new THREE.ConeGeometry(2.2 - k * 0.55, 2.6 - k * 0.3, 8).translate(0, 2.2 + k * 1.55, 0), pines.length));
+    const pLayers = [0, 1, 2].map(k => inst(softTier(2.1 - k * 0.55, 1.5 - k * 0.15).translate(0, 2.4 + k * 1.45, 0), pines.length));
     pines.forEach((p, i) => {
       const s = 0.8 + r() * 0.65, y = height(p.x, p.z) - 0.1, rot = r() * 6;
       place(pTrunk, i, p.x, y, p.z, s, s, rot, 0x8a5a3a);
@@ -243,16 +248,10 @@ export class World {
     const r = this.rng;
     const dummy = new THREE.Object3D();
     const col = new THREE.Color();
-    // 풀 포기
-    const blade = new THREE.ConeGeometry(0.09, 0.5, 4).translate(0, 0.25, 0);
-    const tuft = new THREE.BufferGeometry();
-    {
-      const parts = [];
-      for (let i = 0; i < 3; i++) { const b = blade.clone(); b.rotateZ((i - 1) * 0.35); b.translate((i - 1) * 0.08, 0, 0); parts.push(b); }
-      tuft.copy(mergeGeos(parts));
-    }
+    // 풀 포기 : 넓적하고 끝이 둥근 잎이 바깥으로 휘어짐 (26.11.29, 가시 같던 원뿔 대신)
+    const tuft = grassTuft(5);
     const N = GFX.level === 'high' ? 4200 : 2200;
-    const grass = new THREE.InstancedMesh(tuft, toon({ color: 0xffffff }), N);
+    const grass = new THREE.InstancedMesh(tuft, toon({ color: 0xffffff, side: THREE.DoubleSide }), N);
     let n = 0;
     for (let tries = 0; tries < N * 4 && n < N; tries++) {
       let x, z;
@@ -260,9 +259,9 @@ export class World {
       else { const a = r() * 6.283, d = Math.sqrt(r()) * WORLD_R; x = Math.cos(a) * d; z = Math.sin(a) * d; }
       if (dZone(POND, x, z) < POND.r + 1.5 || pathDist(x, z) < 1.8 || Math.hypot(x, z) < 11) continue;
       dummy.position.set(x, height(x, z), z);
-      const s = 0.7 + r() * 0.8; dummy.scale.set(s, s, s); dummy.rotation.set(0, r() * 6, 0); dummy.updateMatrix();
+      const s = 0.6 + r() * 0.7; dummy.scale.set(s * 1.1, s, s * 1.1); dummy.rotation.set(0, r() * 6, 0); dummy.updateMatrix();
       grass.setMatrixAt(n, dummy.matrix);
-      grass.setColorAt(n, col.set(0x6dbb4f).offsetHSL((r() - 0.5) * 0.05, 0, (r() - 0.3) * 0.12));
+      grass.setColorAt(n, col.set(0x3f9632).offsetHSL((r() - 0.5) * 0.05, 0, (r() - 0.5) * 0.08));
       n++;
     }
     grass.count = n; grass.instanceColor.needsUpdate = true; this.grassMeshes.push(grass);
@@ -295,8 +294,9 @@ export class World {
       const a = r() * 6.283, d = 30 + r() * 78;
       const x = Math.cos(a) * d, z = Math.sin(a) * d;
       if (!this.okForTree(x, z, -2)) continue;
-      const b = mesh(new THREE.IcosahedronGeometry(0.8 + r() * 0.5, 1), 0x5fae4c);
-      b.scale.y = 0.7; b.position.set(x, height(x, z) + 0.3, z);
+      const b = new THREE.Group(), sz = 0.7 + r() * 0.4;
+      for (let k = 0; k < 4; k++) { const a2 = k * 1.9 + r(), q = mesh(new THREE.SphereGeometry(sz * (k ? 0.7 : 1), 12, 9), k % 2 ? 0x6cbb52 : 0x5fae4c); q.scale.y = 0.75; q.position.set(k ? Math.cos(a2) * sz * 0.7 : 0, k ? 0.1 : 0.2, k ? Math.sin(a2) * sz * 0.7 : 0); b.add(q); }
+      b.position.set(x, height(x, z) + 0.2, z);
       this.group.add(b);
       this.circles.push({ x, z, r: 0.9 });
     }
@@ -339,7 +339,7 @@ export class World {
     }
 
     // 내 집
-    this.myHouse = this.makeHouse(profile.houseColor, profile.houseName);
+    this.myHouse = this.makeHouse(profile.houseColor, profile.houseName, profile.houseStyle);
     this.myHouse.position.set(HOUSE_POS.x, 0, HOUSE_POS.z);
     this.group.add(this.myHouse);
     this.boxes.push({ x0: HOUSE_POS.x - HB.x, x1: HOUSE_POS.x + HB.x, z0: HOUSE_POS.z - HB.zb, z1: HOUSE_POS.z + HB.zf });
@@ -365,11 +365,11 @@ export class World {
     });
   }
 
-  makeHouse(colorId, name) {
+  makeHouse(colorId, name, style = 'basic') {
     // 큰 집 (26.11.22) : 안이 방 6개라 밖도 넓게. 문과 창문 크기는 그대로, 몸체와 창문 수를 늘림
     const W = HOUSE_W, D = HOUSE_D, H = 3.4;
-    const wall = (COLORS7.find(c => c.id === colorId) || COLORS7[0]).hex;
-    const roofC = colorId === 'white' ? 0x8fb8ff : new THREE.Color(wall).offsetHSL(0.02, 0.05, -0.22).getHex();
+    const wall = paletteHex(colorId);
+    const roofC = colorId === 'white' ? 0x8fb8ff : style === 'dome' ? 0xff6b7a : new THREE.Color(wall).offsetHSL(0.02, 0.05, -0.22).getHex();
     const g = new THREE.Group();
     const body = mesh(new THREE.BoxGeometry(W, H, D), wall); body.position.y = H / 2;
     const trim = mesh(new THREE.BoxGeometry(W + 0.2, 0.3, D + 0.2), 0xffffff); trim.position.y = 0.15;
@@ -391,7 +391,9 @@ export class World {
     const step = mesh(new THREE.BoxGeometry(2.4, 0.15, 1.1), 0xd8d0c0); step.position.set(0, 0.08, fz + 0.55);
     const porch = mesh(new THREE.BoxGeometry(2.8, 0.16, 1.3), 0xffffff); porch.position.set(0, 2.75, fz + 0.6);
     const porchRoof = mesh(new THREE.BoxGeometry(3.0, 0.14, 1.45), roofC); porchRoof.position.set(0, 2.9, fz + 0.62); porchRoof.rotation.x = 0.12;
-    g.add(body, trim, band, roof, gable, gableWall, attic, atticFrame, chimney, chimTop, door, doorTop, knob, step, porch, porchRoof);
+    g.add(body, trim, band, door, doorTop, knob, step, porch, porchRoof);
+    if (style === 'basic') g.add(roof, gable, gableWall, attic, atticFrame, chimney, chimTop);
+    else g.add(...houseRoof(style, W, D, H, wall, roofC));
     for (const s of [-1, 1]) { const col = mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.7, 8), 0xffffff); col.position.set(s * 1.25, 1.37, fz + 1.15); g.add(col); }
     this.windowMat = this.windowMat || toon({ color: 0xbfe8ff, emissive: 0x000000 });
     // 창문 : 문 양쪽(fl, fr), 왼쪽(l), 오른쪽(r), 뒤(b)는 열고 닫는 창문. 나머지(d로 시작)는 장식 창문
@@ -438,29 +440,19 @@ export class World {
   // 창문 열기, 커튼
   setWindows(state) { this.winState = state; applyWindows(this.myHouse, state); }
 
-  // 집 색이나 이름이 바뀌면 다시 짓기
-  // 내 집 뒤 비닐하우스 (밖에서 보이는 모습). 안은 house.js의 비닐하우스 방
+  // 별장 비닐하우스 (26.11.29) : 집 뒤 떨어진 곳의 유리 집. 안은 house.js의 별장 방 3개
   setGreenhouse(on) {
-    if (this.greenhouse) { this.group.remove(this.greenhouse); this.boxes.splice(this.boxes.indexOf(this.greenhouseBox), 1); this.greenhouse = null; }
+    if (this.greenhouse) { this.group.remove(this.greenhouse); this.boxes.splice(this.boxes.indexOf(this.greenhouseBox), 1); this.greenhouse = null; this.villaDoor = null; }
     if (!on) return;
-    const g = new THREE.Group(), W = 3.6, D = 2.8, H = 2.3;
-    const cx = HOUSE_POS.x + 2.6, cz = HOUSE_POS.z - HOUSE_D / 2 - D / 2 - 0.25;
-    const glass = new THREE.MeshBasicMaterial({ color: 0xeafff0, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(W, H * 0.6, D), glass); body.position.y = H * 0.3; g.add(body);
-    const roof = new THREE.Mesh(new THREE.CylinderGeometry(W / 2, W / 2, D, 18, 1, true, -Math.PI / 2, Math.PI), glass); roof.rotation.x = Math.PI / 2; roof.scale.set(1, 1, 0.55); roof.position.y = H * 0.6; g.add(roof);
-    for (let k = 0; k <= 3; k++) {
-      const z = -D / 2 + D * k / 3;
-      const arc = mesh(new THREE.TorusGeometry(W / 2, 0.04, 5, 18, Math.PI), 0xffffff); arc.position.set(0, H * 0.6, z); arc.scale.y = 0.55; g.add(arc);
-      for (const sx of [-1, 1]) { const p = mesh(new THREE.BoxGeometry(0.08, H * 0.6, 0.08), 0xffffff); p.position.set(sx * W / 2, H * 0.3, z); g.add(p); }
-    }
-    for (let k = 0; k < 6; k++) { const pl = mesh(new THREE.SphereGeometry(0.3, 8, 6), [0x6cc35f, 0x8fdc8f, 0xff9ec3][k % 3]); pl.position.set(-1.1 + (k % 3) * 1.1, 0.3, -0.8 + Math.floor(k / 3) * 1.6); g.add(pl); }
-    // 창문 (g) : 열리면 까치가 드나드는 곳
-    const win = mesh(new THREE.BoxGeometry(0.9, 0.7, 0.06), 0xffffff); win.position.set(0.6, 1.0, -D / 2 - 0.02); g.add(win);
+    const g = makeVilla();
+    const cx = VILLA_POS.x, cz = VILLA_POS.z, W = VILLA_W, D = VILLA_D;
     g.position.set(cx, 0, cz);
     this.group.add(g); this.greenhouse = g;
-    this.greenhouseBox = { x0: cx - W / 2 - 0.1, x1: cx + W / 2 + 0.1, z0: cz - D / 2 - 0.1, z1: cz + D / 2 };
+    this.greenhouseBox = { x0: cx - W / 2 - 0.1, x1: cx + W / 2 + 0.1, z0: cz - D / 2 - 0.1, z1: cz + D / 2 + 0.1 };
     this.boxes.push(this.greenhouseBox);
-    this.greenWin = new THREE.Vector3(cx + 0.6, 1.0, cz - D / 2 - 0.4);
+    this.villaDoor = new THREE.Vector3(cx, 0, cz + D / 2 + 1.3);
+    this.greenWin = new THREE.Vector3(cx + 2, 1.5, cz - D / 2 - 0.5);  // 새 방 창문 (g)
+    this.greenWin2 = new THREE.Vector3(cx - 2, 1.5, cz - D / 2 - 0.5); // 꽃방 창문 (g2)
   }
   // 마당 : 집 앞 울타리. 문(가운데)으로 사람만 드나듦, 동물은 울타리 안에서만
   get yardRect() { return { x0: HOUSE_POS.x - 3.4, x1: HOUSE_POS.x + 3.4, z0: HOUSE_POS.z + HOUSE_D / 2 + 1.4, z1: HOUSE_POS.z + HOUSE_D / 2 + 5.2 }; } // 가로등, 벤치와 겹치지 않는 크기
@@ -488,11 +480,11 @@ export class World {
   }
 
   // 친구 집 짓기와 허물기 (slot : 집 자리 번호)
-  setFriendHouse(slot, colorId, name) {
+  setFriendHouse(slot, colorId, name, style = 'basic') {
     this.removeFriendHouse(slot);
     const pos = SLOTS[slot]; if (!pos) return null;
     const tmp = { windowMat: null, houseLabel: null, winState: null };
-    const h = World.prototype.makeHouse.call(tmp, colorId, name);
+    const h = World.prototype.makeHouse.call(tmp, colorId, name, style);
     h.position.set(pos[0], 0, pos[1]);
     this.group.add(h);
     const box = { x0: pos[0] - HB.x, x1: pos[0] + HB.x, z0: pos[1] - HB.zb, z1: pos[1] + HB.zf, friend: slot };
@@ -510,7 +502,7 @@ export class World {
   }
   rebuildHouse(profile) {
     this.group.remove(this.myHouse);
-    this.myHouse = this.makeHouse(profile.houseColor, profile.houseName);
+    this.myHouse = this.makeHouse(profile.houseColor, profile.houseName, profile.houseStyle);
     this.myHouse.position.set(HOUSE_POS.x, 0, HOUSE_POS.z);
     this.group.add(this.myHouse);
   }
@@ -620,5 +612,113 @@ export function mergeGeos(geos) {
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return out;
+}
+
+// 별장 비닐하우스 밖 모습 : 흰 뼈대, 둥근 유리 지붕, 앞문과 이름표, 안에 보이는 화분
+export function makeVilla(name = '🌿 별장 비닐하우스') {
+  const g = new THREE.Group(), W = VILLA_W, D = VILLA_D, H = 2.4;
+  const glass = new THREE.MeshBasicMaterial({ color: 0xe6fff0, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide });
+  const base = mesh(new THREE.BoxGeometry(W + 0.3, 0.25, D + 0.3), 0xe8e2d6); base.position.y = 0.12; g.add(base);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), glass); body.position.y = H / 2 + 0.25; g.add(body);
+  const roof = new THREE.Mesh(new THREE.CylinderGeometry(D / 2, D / 2, W, 20, 1, true, 0, Math.PI), glass);
+  roof.rotation.z = Math.PI / 2; roof.scale.set(0.5, 1, 1); roof.position.y = H + 0.25; g.add(roof);
+  for (let k = 0; k <= 4; k++) {
+    const x = -W / 2 + W * k / 4;
+    const arc = mesh(new THREE.TorusGeometry(D / 2, 0.05, 5, 20, Math.PI), 0xffffff); arc.rotation.y = Math.PI / 2; arc.scale.y = 0.5; arc.position.set(x, H + 0.25, 0); g.add(arc);
+    for (const sz of [-1, 1]) { const p = mesh(new THREE.BoxGeometry(0.09, H, 0.09), 0xffffff); p.position.set(x, H / 2 + 0.25, sz * D / 2); g.add(p); }
+  }
+  for (const y of [0.3, H + 0.25]) for (const sz of [-1, 1]) { const r = mesh(new THREE.BoxGeometry(W, 0.08, 0.08), 0xffffff); r.position.set(0, y, sz * D / 2); g.add(r); }
+  // 안에 보이는 화분과 꽃
+  for (let k = 0; k < 8; k++) {
+    const x = -W / 2 + 0.8 + (k % 4) * (W - 1.6) / 3, z = k < 4 ? -D / 2 + 0.8 : 0.4;
+    const pot = mesh(new THREE.CylinderGeometry(0.28, 0.22, 0.35, 10), 0xc8905a); pot.position.set(x, 0.42, z); g.add(pot);
+    const lf = mesh(new THREE.SphereGeometry(0.36, 9, 7), [0x6cc35f, 0x8fdc8f, 0xff9ec3, 0xffd84d][k % 4]); lf.position.set(x, 0.85, z); g.add(lf);
+  }
+  // 앞문
+  const door = mesh(new THREE.BoxGeometry(1.2, 2, 0.08), 0x9ad0a0); door.position.set(0, 1.25, D / 2 + 0.03); g.add(door);
+  const knob = mesh(new THREE.SphereGeometry(0.07, 8, 6), 0xffd84d); knob.position.set(0.4, 1.2, D / 2 + 0.1); g.add(knob);
+  const step = mesh(new THREE.BoxGeometry(2, 0.15, 0.9), 0xd8d0c0); step.position.set(0, 0.08, D / 2 + 0.5); g.add(step);
+  // 뒤 창문 두 개
+  for (const x of [-2, 2]) { const w = mesh(new THREE.BoxGeometry(1.0, 0.8, 0.06), 0xffffff); w.position.set(x, 1.5, -D / 2 - 0.03); g.add(w); }
+  outline(g, 0.03, 0x4a3048, 0.08);
+  const lb = makeLabel(name, '#ffffff', 'rgba(90,150,100,0.9)'); lb.position.set(0, H + 1.9, D / 2); lb.scale.multiplyScalar(1.0); g.add(lb);
+  return g;
+}
+
+// 풀 한 포기 : 잎 n장. 잎은 아래가 넓고 끝이 둥글며 바깥으로 휨
+export function grassTuft(n = 7) {
+  const parts = [];
+  for (let i = 0; i < n; i++) {
+    const h = 0.32 + ((i * 37) % 10) / 10 * 0.28, w = 0.095, bend = 0.12 + ((i * 53) % 7) / 7 * 0.12, seg = 3;
+    const pos = [], nor = [];
+    const pt = t => { const ww = w * Math.sqrt(Math.max(0, 1 - Math.pow(t, 3))) + 0.01; /* 끝이 둥근 잎 */ return [ww, t * h, bend * t * t]; };
+    for (let k = 0; k < seg; k++) {
+      const t0 = k / seg, t1 = (k + 1) / seg, a = pt(t0), b = pt(t1);
+      const q = [[-a[0], a[1], a[2]], [a[0], a[1], a[2]], [b[0], b[1], b[2]], [-a[0], a[1], a[2]], [b[0], b[1], b[2]], [-b[0], b[1], b[2]]];
+      for (const v of q) { pos.push(...v); nor.push(0, 0.65, -0.76); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.rotateY(i / n * Math.PI * 2 + (i % 2) * 0.4);
+    g.translate(Math.cos(i * 2.3) * 0.05, 0, Math.sin(i * 2.3) * 0.05);
+    parts.push(g);
+  }
+  return mergeGeos(parts);
+}
+// 말랑한 나무 층 : 아래가 둥글게 부푼 납작한 덩이
+function softTier(r, h) {
+  const g = new THREE.SphereGeometry(1, 18, 12);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i); const k = y > 0 ? 1 - y * 0.55 : 1; // 위로 갈수록 좁아짐
+    p.setXYZ(i, p.getX(i) * r * k, y * h * 0.55, p.getZ(i) * r * k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+// 집 지붕 모양 (기본 모임지붕 말고) : 세모 지붕, 버섯 집, 성
+function houseRoof(style, W, D, H, wall, roofC) {
+  const out = [];
+  if (style === 'gable') {
+    const sh = new THREE.Shape(); sh.moveTo(-W / 2 - 0.5, 0); sh.lineTo(W / 2 + 0.5, 0); sh.lineTo(0, 3.0); sh.lineTo(-W / 2 - 0.5, 0);
+    const roof = mesh(new THREE.ExtrudeGeometry(sh, { depth: D + 0.8, bevelEnabled: false }), roofC); roof.position.set(0, H, -D / 2 - 0.4); out.push(roof);
+    const tri = new THREE.Shape(); tri.moveTo(-W / 2, 0); tri.lineTo(W / 2, 0); tri.lineTo(0, 2.6); tri.lineTo(-W / 2, 0);
+    for (const z of [D / 2 + 0.41, -D / 2 - 0.51]) { const f = mesh(new THREE.ExtrudeGeometry(tri, { depth: 0.1, bevelEnabled: false }), wall); f.position.set(0, H, z); out.push(f); } // 앞뒤 세모 벽 (지붕 끝보다 조금 작게)
+    const win = mesh(new THREE.CircleGeometry(0.38, 16), 0xbfe8ff); win.position.set(0, H + 1.0, D / 2 + 0.53); out.push(win);
+    const fr = mesh(new THREE.TorusGeometry(0.4, 0.05, 6, 16), 0xffffff); fr.position.copy(win.position); out.push(fr);
+    const ch = mesh(new THREE.BoxGeometry(0.8, 2.2, 0.8), 0xd98a7a); ch.position.set(W * 0.3, H + 1.8, -D * 0.2); out.push(ch);
+  } else if (style === 'dome') {
+    // 버섯 집 : 둥근 빨간 갓 + 흰 점
+    const cap = mesh(new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), roofC);
+    cap.scale.set(W / 2 + 0.9, 3.0, D / 2 + 0.9); cap.position.y = H - 0.1; out.push(cap);
+    const rim = mesh(new THREE.TorusGeometry(1, 0.09, 8, 40), roofC); rim.rotation.x = Math.PI / 2; rim.scale.set(W / 2 + 0.9, D / 2 + 0.9, 1); rim.position.y = H - 0.1; out.push(rim);
+    for (let k = 0; k < 12; k++) {
+      const a = k / 12 * Math.PI * 2 + 0.3, up = 0.35 + (k % 3) * 0.2;
+      const d = mesh(new THREE.SphereGeometry(0.32 + (k % 2) * 0.12, 10, 8), 0xffffff);
+      d.scale.y = 0.45;
+      d.position.set(Math.cos(a) * (W / 2 + 0.9) * Math.cos(up), H - 0.1 + Math.sin(up) * 3.0, Math.sin(a) * (D / 2 + 0.9) * Math.cos(up));
+      d.lookAt(0, H - 4, 0); out.push(d);
+    }
+    const top = mesh(new THREE.SphereGeometry(0.5, 12, 10), 0xffffff); top.scale.y = 0.4; top.position.y = H + 2.85; out.push(top);
+  } else if (style === 'castle') {
+    // 성 : 평평한 지붕 + 톱니 + 앞쪽 양 모서리 탑과 뾰족 지붕, 깃발
+    const deck = mesh(new THREE.BoxGeometry(W + 0.3, 0.3, D + 0.3), wall); deck.position.y = H + 0.1; out.push(deck);
+    const n = 9;
+    for (let k = 0; k < n; k++) for (const z of [D / 2, -D / 2]) { const b = mesh(new THREE.BoxGeometry(0.6, 0.55, 0.4), wall); b.position.set(-W / 2 + 0.3 + k * (W - 0.6) / (n - 1), H + 0.5, z); out.push(b); }
+    for (let k = 1; k < 6; k++) for (const x of [W / 2, -W / 2]) { const b = mesh(new THREE.BoxGeometry(0.4, 0.55, 0.6), wall); b.position.set(x, H + 0.5, -D / 2 + k * D / 6); out.push(b); }
+    for (const sx of [-1, 1]) for (const sz of [1, -1]) {
+      const x = sx * (W / 2 + 0.2), z = sz * (D / 2 + 0.2);
+      const tw = mesh(new THREE.CylinderGeometry(0.9, 1.0, H + 1.6, 16), wall); tw.position.set(x, (H + 1.6) / 2, z); out.push(tw);
+      const cone = mesh(new THREE.ConeGeometry(1.15, 2.0, 16), roofC); cone.position.set(x, H + 2.6, z); out.push(cone);
+      if (sz > 0) {
+        const pole = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.9, 6), 0x8a8a9a); pole.position.set(x, H + 4.0, z); out.push(pole);
+        const flag = mesh(new THREE.BoxGeometry(0.5, 0.3, 0.03), 0xff7aa8); flag.position.set(x + 0.27, H + 4.3, z); out.push(flag);
+        const slit = mesh(new THREE.BoxGeometry(0.18, 0.5, 0.05), 0x5a4060); slit.position.set(x, H + 0.4, z + 0.98); out.push(slit);
+      }
+    }
+  }
   return out;
 }

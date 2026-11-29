@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Avatar } from './avatar.js';
 import { makePetModel } from './pets.js';
 import { makeVehicle, animateVehicle } from './vehicles.js';
-import { PETS, VEHICLES, HAIR_STYLES, HAIR_COLORS, EYE_COLORS, COLORS7 } from './data.js';
+import { PETS, VEHICLES, HAIR_STYLES, HAIR_COLORS, EYE_COLORS, PALETTE, OUTFITS, HOUSE_STYLES, unpackStyle } from './data.js';
 import { makeLabel, angleLerp, clamp } from './utils.js';
 import { height } from './world.js';
 import { cleanName, cleanChat } from './chatfilter.js';
@@ -11,10 +11,11 @@ const STALE = 20000; // 20초 동안 소식이 없으면 안 보이게
 const has = (list, id) => list.some(c => c.id === id);
 // 서버에서 온 꾸미기 값은 목록에 있는 것만 씀
 function safeLook(l = {}) {
+  const c = unpackStyle(l.cloth, OUTFITS), h = unpackStyle(l.houseColor, HOUSE_STYLES); // 색.모양
   return {
     hair: has(HAIR_STYLES, l.hair) ? l.hair : 'twin', hairColor: has(HAIR_COLORS, l.hairColor) ? l.hairColor : 'brown',
-    eye: has(EYE_COLORS, l.eye) ? l.eye : 'darkbrown', cloth: has(COLORS7, l.cloth) ? l.cloth : 'lilac',
-    houseColor: has(COLORS7, l.houseColor) ? l.houseColor : 'sky',
+    eye: has(EYE_COLORS, l.eye) ? l.eye : 'darkbrown', cloth: has(PALETTE, c.color) ? c.color : 'lilac', outfit: c.style,
+    houseColor: has(PALETTE, h.color) ? h.color : 'sky', houseStyle: h.style,
   };
 }
 const num = (v, a = -300, b = 300) => (typeof v === 'number' && isFinite(v)) ? clamp(v, a, b) : 0;
@@ -155,13 +156,14 @@ export class Friends {
     const slots = {};
     for (const [uid, m] of Object.entries(members || {})) {
       if (uid === this.myUid || !m || typeof m.slot !== 'number') continue;
-      slots[m.slot] = { color: safeLook(m.look).houseColor, name: (typeof m.house === 'string' && cleanChat(m.house).slice(0, 10)) || cleanName(m.name) + '네 집', uid };
+      const lk = safeLook(m.look);
+      slots[m.slot] = { color: lk.houseColor, style: lk.houseStyle, name: (typeof m.house === 'string' && cleanChat(m.house).slice(0, 10)) || cleanName(m.name) + '네 집', uid };
     }
     for (const s of Object.keys(this.houseKeys)) if (!slots[s]) { this.world.removeFriendHouse(+s); delete this.houseKeys[s]; }
     for (const [s, h] of Object.entries(slots)) {
-      const key = h.color + '|' + h.name;
+      const key = h.color + '|' + h.style + '|' + h.name;
       if (this.houseKeys[s] === key) continue;
-      this.world.setFriendHouse(+s, h.color, h.name);
+      this.world.setFriendHouse(+s, h.color, h.name, h.style);
       this.houseKeys[s] = key;
     }
   }

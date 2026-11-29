@@ -142,6 +142,7 @@ export class Wildlife {
     }
     this.families = []; this.duckTimer = 6;
     this.sparrows = []; this.sparrowTimer = 2; this.flockId = 0;
+    this.yardBirds = []; // 마당에 들어온 참새 (스스로는 못 나감)
     this.magpies = []; this.nests = [];
     const trees = world.trees.filter(t => Math.hypot(t.x, t.z) < 75 && t.type !== 'pine');
     for (let i = 0; i < 5; i++) {
@@ -296,7 +297,7 @@ export class Wildlife {
       if (this.sparrowTimer <= 0) { this.spawnSparrows(px, pz); this.sparrowTimer = rand(5, 13); }
     }
     const scaredFlocks = new Set();
-    const win = rain ? this.ctx.house.anyOpen() : null;
+    const win = null; // 26.11.29 창문으로는 새가 들어오지 않음 (비 오면 나무 밑으로만)
     for (let i = this.sparrows.length - 1; i >= 0; i--) {
       const s = this.sparrows[i], m = s.m, W = m.userData.wings, H = m.userData.head;
       s.life += dt;
@@ -474,13 +475,54 @@ export class Wildlife {
     }
     this.updateDucks(dt, px, pz, player);
     this.updateSparrows(dt, px, pz, player);
+    this.updateYard(dt);
     this.updateMagpies(dt, px, pz);
+  }
+
+  // ── 마당 참새 (26.11.29) : 마당에 내려앉으면 울타리 안에서만 깡충깡충, 밤에도 그대로 ──
+  yardLand(R, fromSky = true) {
+    const m = makeSparrow(); this.group.add(m);
+    const gx = rand(R.x0 + 0.5, R.x1 - 0.5), gz = rand(R.z0 + 0.5, R.z1 - 0.5), gy = height(gx, gz);
+    m.position.set(gx + (fromSky ? rand(-4, 4) : 0), gy + (fromSky ? 10 : 0), gz + (fromSky ? rand(-4, 4) : 0));
+    this.yardBirds.push({ m, R, gx, gz, gy, state: fromSky ? 'land' : 'peck', timer: rand(0.5, 2), hop: 0, yaw: rand(0, 6.28) });
+  }
+  // 저장된 수만큼 보이게 (마당이 없어지면 모두 없앰)
+  syncYard(n, R) {
+    if (!R) n = 0;
+    while (this.yardBirds.length > n) this.group.remove(this.yardBirds.pop().m);
+    while (this.yardBirds.length < n) this.yardLand(R, false);
+  }
+  updateYard(dt) {
+    const t = this.t;
+    for (const s of this.yardBirds) {
+      const m = s.m, W = m.userData.wings, H = m.userData.head, R = s.R;
+      if (s.state === 'land') {
+        const dx = s.gx - m.position.x, dy = s.gy - m.position.y, dz = s.gz - m.position.z, L = Math.hypot(dx, dy, dz);
+        if (L < 0.2) { s.state = 'peck'; m.position.set(s.gx, s.gy, s.gz); }
+        else { const k = Math.min(1, 7 * dt / L); m.position.x += dx * k; m.position.y += dy * k; m.position.z += dz * k; s.yaw = Math.atan2(dx, dz); }
+        W.forEach((w, k) => w.rotation.z = (k ? -1 : 1) * Math.sin(t * 30) * 0.9);
+      } else {
+        W.forEach(w => w.rotation.z = 0);
+        s.timer -= dt;
+        if (s.timer <= 0) { s.timer = rand(0.4, 1.8); if (Math.random() < 0.5) { s.hop = 0.25; s.yaw += rand(-1.5, 1.5); } }
+        if (s.hop > 0) {
+          s.hop -= dt;
+          let nx = m.position.x + Math.sin(s.yaw) * dt * 1.4, nz = m.position.z + Math.cos(s.yaw) * dt * 1.4;
+          if (nx < R.x0 + 0.3 || nx > R.x1 - 0.3 || nz < R.z0 + 0.3 || nz > R.z1 - 0.3) { s.yaw += Math.PI; nx = m.position.x; nz = m.position.z; } // 울타리에서 돌아섬
+          m.position.x = nx; m.position.z = nz;
+          m.position.y = height(nx, nz) + Math.sin((0.25 - s.hop) / 0.25 * Math.PI) * 0.12;
+        } else m.position.y = height(m.position.x, m.position.z);
+        H.rotation.x = Math.sin(t * 9 + s.gx * 3) > 0.3 ? 0.9 : 0;
+      }
+      m.rotation.y = s.yaw;
+    }
   }
 
   // ── 터치와 들기 ──
   tapTargets() {
     const out = [];
     for (const s of this.sparrows) if (s.state === 'peck') out.push(s.m);
+    for (const s of this.yardBirds) if (s.state === 'peck') out.push(s.m);
     for (const mp of this.magpies) if (mp.m.visible && mp.state === 'perch') out.push(mp.m);
     for (const n of this.nests) out.push(...n.eggs);
     for (const f of this.families) if (f.state === 'swim') for (const d of f.ducks) out.push(d.m);
@@ -521,6 +563,8 @@ export class Wildlife {
     return { kind: 'magpie', color: n.color };
   }
   takeBird(m) {
+    const yi = this.yardBirds.findIndex(s => s.m === m);
+    if (yi >= 0) { this.group.remove(m); this.yardBirds.splice(yi, 1); if (this.ctx.onYardChange) this.ctx.onYardChange(this.yardBirds.length); return { kind: 'sparrow', color: 'brown', yard: true }; }
     const si = this.sparrows.findIndex(s => s.m === m);
     if (si >= 0) { this.group.remove(m); this.sparrows.splice(si, 1); return { kind: 'sparrow', color: 'brown' }; }
     const mi = this.magpies.findIndex(x => x.m === m);

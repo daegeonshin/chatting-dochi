@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HAIR_STYLES, HAIR_COLORS, EYE_COLORS, COLORS7, PETS, VEHICLES, FURNITURE, FURN_COLORS } from './data.js';
+import { HAIR_STYLES, HAIR_COLORS, EYE_COLORS, COLORS7, PALETTE, OUTFITS, HOUSE_STYLES, paletteHex, PETS, VEHICLES, FURNITURE, FURN_COLORS } from './data.js';
 import { load, save } from './save.js';
 import { Avatar } from './avatar.js';
 import { World, height, HOUSE_POS, setHouseSlot, HOUSE_W, HOUSE_D } from './world.js';
@@ -11,7 +11,7 @@ import { makeLabel } from './utils.js';
 import { Player } from './player.js';
 import { Input, onPress } from './input.js';
 import { DayNight } from './daynight.js';
-import { House, migrateHouse, ROOM } from './house.js';
+import { House, migrateHouse, migrateHouse3, migrateVilla, ROOM, VX } from './house.js';
 import { HomeDucks } from './ducks.js';
 import { POND } from './world.js';
 import { Pet, makePetModel } from './pets.js';
@@ -30,9 +30,13 @@ import { toon, outline, makeSkyDome, GFX, setGfx } from './look.js';
 import { $, toast, openPanel, closePanel, prompt, transition, el, hexCss } from './ui.js';
 
 const S = load();
-migrateHouse(S); // 넓은 집으로 이사 (예전 가구 자리 옮김)
+migrateHouse(S); migrateHouse3(S); migrateVilla(S); // 넓은 집으로 이사, 화장실과 주방 없앰, 비닐하우스는 별장으로 (예전 가구 자리 옮김)
 if (S.room) setHouseSlot(S.room.slot); // 친구 방에서는 내 집이 방에서 맡은 자리에 있음
-const persist = () => { if (G.dn) S.clock = G.dn.serialize(); save(S); };
+const persist = () => {
+  if (G.dn) S.clock = G.dn.serialize();
+  if (G.pets) for (const p of G.pets) if (p.mode === 'home' && p.sub !== 'carried') p.data.at = [+p.pos.x.toFixed(2), +p.pos.z.toFixed(2)];
+  save(S);
+};
 
 // 렌더러
 const canvas = $('game');
@@ -56,7 +60,7 @@ const input = new Input(canvas);
 const G = { mode: 'customize', camYaw: Math.PI, camPitch: 0.42, houseYaw: 0, housePitch: 0.22, t: 0, deco: false, drag: null, pet: null, petWalking: false, built: false };
 
 // ───────── 캐릭터 꾸미기 ─────────
-const draft = S.profile ? { ...S.profile } : { name: '', houseName: '', houseColor: 'sky', hair: 'twin', hairColor: 'brown', eye: 'darkbrown', cloth: 'lilac' };
+const draft = S.profile ? { ...S.profile } : { name: '', houseName: '', houseColor: 'sky', houseStyle: 'basic', hair: 'twin', hairColor: 'brown', eye: 'darkbrown', cloth: 'lilac', outfit: 'dress' };
 const preview = { scene: new THREE.Scene(), avatar: null, yaw: 0.3, house: null };
 preview.scene.background = new THREE.Color(0xffd6e7);
 preview.scene.add(new THREE.HemisphereLight(0xffffff, 0xffc8dc, 1.4));
@@ -76,7 +80,7 @@ function rebuildPreview() {
   preview.scene.add(preview.avatar.root);
   if (preview.house) preview.scene.remove(preview.house);
   const tmp = { windowMat: null, houseLabel: null };
-  preview.house = World.prototype.makeHouse.call(tmp, draft.houseColor, draft.houseName || '');
+  preview.house = World.prototype.makeHouse.call(tmp, draft.houseColor, draft.houseName || '', draft.houseStyle);
   preview.house.scale.setScalar(0.2);
   preview.house.position.set(1.7, 0, -1.8);
   preview.house.rotation.y = -0.5;
@@ -96,17 +100,22 @@ function swatches(box, list, key) {
     box.appendChild(b);
   }
 }
+function chips(box, list, key, def) {
+  box.innerHTML = '';
+  for (const h of list) {
+    const b = el('button', 'chip' + ((draft[key] || def) === h.id ? ' on' : ''), h.name);
+    b.onclick = () => { draft[key] = h.id; sfx.click(); buildCustomize(); rebuildPreview(); };
+    box.appendChild(b);
+  }
+}
 function buildCustomize() {
-  swatches($('sw-house'), COLORS7, 'houseColor');
+  swatches($('sw-house'), PALETTE, 'houseColor');
   swatches($('sw-hair'), HAIR_COLORS, 'hairColor');
   swatches($('sw-eye'), EYE_COLORS, 'eye');
-  swatches($('sw-cloth'), COLORS7, 'cloth');
-  const ch = $('ch-hair'); ch.innerHTML = '';
-  for (const h of HAIR_STYLES) {
-    const b = el('button', 'chip' + (draft.hair === h.id ? ' on' : ''), h.name);
-    b.onclick = () => { draft.hair = h.id; sfx.click(); buildCustomize(); rebuildPreview(); };
-    ch.appendChild(b);
-  }
+  swatches($('sw-cloth'), PALETTE, 'cloth');
+  chips($('ch-hair'), HAIR_STYLES, 'hair', 'twin');
+  chips($('ch-outfit'), OUTFITS, 'outfit', 'dress');
+  chips($('ch-house'), HOUSE_STYLES, 'houseStyle', 'basic');
   $('btn-start').disabled = !(draft.name.trim() && draft.houseName.trim());
   $('btn-start').textContent = G.built ? '다 꾸몄어요' : '시작하기';
 }
@@ -148,7 +157,8 @@ function startGame() {
   G.wild = new Wildlife(G.forest, G.world, {
     isNight: () => G.dn.isNight, nightLevel: () => G.dn.night, weather: G.weather,
     house: { anyOpen: () => G.house.anyOpen(), doorPos: new THREE.Vector3(HOUSE_POS.x, 0, HOUSE_POS.z), windowWorld },
-    onBirdEnter: (kind, color) => { const b = G.birds.addBird(kind, color, { guest: true }); b.justIn = G.house.anyOpen() || 'b'; },
+    onBirdEnter: () => {}, // 26.11.29 창문으로는 새가 들어오지 않음
+    onYardChange: n => { S.yardSparrows = n; persist(); },
   });
   G.avatar = new Avatar(S.profile);
   G.player = new Player(G.avatar);
@@ -169,8 +179,10 @@ function startGame() {
   if (!S.expand) S.expand = {};
   if (!S.freeBirds) S.freeBirds = [];
   if (!S.windows.g) S.windows.g = { open: false, cur: true };
+  if (!S.windows.g2) S.windows.g2 = { open: false, cur: true };
   G.world.setGreenhouse(!!S.expand.green);
   G.world.setYard(!!S.expand.yard);
+  G.wild.syncYard(S.yardSparrows || 0, S.expand.yard ? G.world.yardRect : null);
   setInterval(syncFreeBirds, 1000);
   setInterval(yardTick, 3000);
   buildCatalog();
@@ -182,7 +194,6 @@ function startGame() {
     if (hungry) setTimeout(() => toast(`${hungry.data.name}(이)가 아침밥을 기다려요 🍽️`, 3500), 3600);
   }, 600);
   setInterval(persist, 5000);
-  setInterval(sparrowVisit, 60000);
   initNet();
   addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
 }
@@ -190,18 +201,10 @@ function startGame() {
 // 집 밖 창문 위치 (참새가 날아 들어가는 곳)
 function windowWorld(key) {
   if (key === 'g' && G.world.greenWin) return G.world.greenWin.clone();
+  if (key === 'g2' && G.world.greenWin2) return G.world.greenWin2.clone();
   const hw = HOUSE_W / 2 + 0.4, hd = HOUSE_D / 2 + 0.4;
   const o = { fl: [-2.2, hd], fr: [2.2, hd], l: [-hw, -1.6], r: [hw, -1.6], b: [0, -hd] }[key] || [0, hd];
   return new THREE.Vector3(HOUSE_POS.x + o[0], 1.9, HOUSE_POS.z + o[1]);
-}
-// 창문을 열어 두고 나가면 가끔 참새가 들어오고, 바람에 창문이 닫히면 못 나감
-function sparrowVisit() {
-  if (G.mode !== 'forest' || G.dn.isNight) return;
-  const key = G.house.anyOpen();
-  if (!key) return;
-  if (Math.random() > (G.weather.raining ? 0.6 : 0.3)) return;
-  const b = G.birds.addBird('sparrow', 'brown', { guest: true }); b.justIn = key;
-  if (Math.random() < 0.5) { S.windows[key].open = false; applyWindowState(); }
 }
 function applyWindowState() { G.world.setWindows(S.windows); G.house.applyWindows(S.windows); persist(); }
 
@@ -218,7 +221,7 @@ function petCtx() {
 function createPet(d) {
   const pet = new Pet(d, petCtx());
   pet.setScene(G.house.scene);
-  const p = G.house.randomSpot(); pet.pos.set(p.x, 0, p.z);
+  const p = d.at && G.house.roomAt(d.at[0], d.at[1]) ? { x: d.at[0], z: d.at[1] } : G.house.randomSpot(); pet.pos.set(p.x, 0, p.z); // 있던 방 그대로
   pet.checkHealth();
   G.pets.push(pet);
   return pet;
@@ -232,6 +235,7 @@ function setMode(m) {
   $('deco-bar').classList.toggle('hidden', !inHouse);
   $('btn-window').classList.toggle('hidden', !inHouse);
   $('btn-expand').classList.toggle('hidden', !inHouse);
+  $('btn-menu').classList.toggle('hidden', !inHouse);
   if (!inHouse) setDeco(false);
   $('btn-ride').classList.toggle('disabled', inHouse);
   refreshButtons();
@@ -241,20 +245,23 @@ function setMode(m) {
 function moveCarryTo(scene) {
   const c = G.carry; if (!c) return;
   if (c.kind === 'pet') c.pet.setScene(scene);
+  else if (c.kind === 'homes') c.views.forEach(v => { if (v.root.parent) v.root.parent.remove(v.root); scene.add(v.root); });
   else { if (c.obj.parent) c.obj.parent.remove(c.obj); scene.add(c.obj); }
   if (c.babies) c.babies.forEach((m, i) => { if (m.parent) m.parent.remove(m); scene.add(m); m.position.copy(G.player.pos); m.position.z += 0.6 + i * 0.4; });
 }
 
 // 집 들어가기와 나가기
-function enterHouse() {
+function enterHouse(where = 'main') {
   if (G.player.riding) return;
   sfx.door();
+  const villa = where === 'villa' && G.house.L.green;
+  const cx = villa ? VX : 0, fz = villa ? 6 : ROOM.d / 2;
   transition(() => {
     G.forest.remove(G.player.root);
     G.house.scene.add(G.player.root);
-    G.player.pos.set(0, 0, ROOM.d / 2 - 1.3); G.player.yaw = Math.PI; G.player.vy = 0;
+    G.player.pos.set(cx, 0, fz - 1.3); G.player.yaw = Math.PI; G.player.vy = 0;
     G.houseYaw = 0; G.housePitch = 0.22; G.houseCamReset = true;
-    walkers().forEach((pet, i) => { pet.goHome(); pet.setScene(G.house.scene); pet.pos.set(1.2 - i * 0.8, 0, ROOM.d / 2 - 1.5); });
+    walkers().forEach((pet, i) => { pet.goHome(); pet.setScene(G.house.scene); pet.pos.set(cx + 1.2 - i * 0.8, 0, fz - 1.5); });
     moveCarryTo(G.house.scene);
     G.walkPet = null;
     setMode('house');
@@ -263,10 +270,11 @@ function enterHouse() {
 }
 function exitHouse(withPet = null) {
   sfx.door();
+  const door = G.house.inVilla(G.player.pos) && G.world.villaDoor ? G.world.villaDoor : G.world.door;
   transition(() => {
     G.house.scene.remove(G.player.root);
     G.forest.add(G.player.root);
-    G.player.pos.set(G.world.door.x, 0, G.world.door.z + 0.5); G.player.yaw = 0; G.player.vy = 0;
+    G.player.pos.set(door.x, 0, door.z + 0.5); G.player.yaw = 0; G.player.vy = 0;
     G.camYaw = 0.5;
     camTarget.set(G.player.pos.x, 1.3, G.player.pos.z);
     G.avatar.pose = 'stand';
@@ -349,7 +357,7 @@ function waterSapling(item) {
 }
 
 // ───────── 안고 다니기 ─────────
-// G.carry : { kind: 'pet', pet } | { kind: 'wild', obj, data } | { kind: 'home', obj, view } | { kind: 'egg', obj, data }
+// G.carry : { kind: 'pet', pet } | { kind: 'wild', obj, data } | { kind: 'home', obj, view } | { kind: 'egg', obj, data } | { kind: 'homes', obj, views }
 function pickUp(c) {
   if (G.carry) { toast('먼저 들고 있는 걸 내려놓아요'); return false; }
   if (G.player.riding) { toast('탈것에서 내려서 안아요'); return false; }
@@ -367,6 +375,15 @@ function updateCarry() {
   const c = G.carry; if (!c) return;
   const pos = carryPos();
   if (c.kind === 'pet') { c.pet.pos.copy(pos).y -= 0.25; c.pet.yaw = G.player.yaw; }
+  else if (c.kind === 'homes') {
+    // 품에 여러 마리 : 두 줄로 쌓기
+    const yaw = G.player.yaw, sx = Math.cos(yaw), sz = -Math.sin(yaw);
+    c.views.forEach((v, i) => {
+      const col = (i % 3) - 1, row = Math.floor(i / 3);
+      v.root.position.set(pos.x + sx * col * 0.24, pos.y + row * 0.2, pos.z + sz * col * 0.24);
+      v.root.rotation.y = yaw;
+    });
+  }
   else { c.obj.position.copy(pos); c.obj.rotation.y = G.player.yaw; }
   // 아기 오리들은 줄줄이 따라옴
   if (c.babies) {
@@ -414,6 +431,18 @@ function dropCarry() {
     G.carry = null; G.avatar.holding = false; sfx.place(); persist(); refreshButtons(); return;
   }
   const at = frontSpot();
+  if (c.kind === 'homes') {
+    if (!inHouse) {
+      const babies = c.views.filter(v => v.b.kind === 'magpie');
+      if (babies.length) { toast('아기 까치는 아직 못 날아요. 집에서 키워 줘요 🐣'); return; }
+      for (const v of c.views) { G.birds.remove(v.b); G.wild.release('sparrow', 'brown', carryPos()); }
+      toast(c.views.length > 1 ? `참새 ${c.views.length}마리가 숲으로 날아갔어요 🐦` : '참새가 숲으로 날아갔어요 🐦');
+      persist();
+    } else {
+      c.views.forEach((v, i) => { const a = (i / c.views.length) * Math.PI * 2; const q = at.clone().add(new THREE.Vector3(Math.cos(a) * 0.45, 0, Math.sin(a) * 0.45)); G.house.collide(q, 0.2); G.birds.putBack(v, q); });
+    }
+    G.carry = null; G.avatar.holding = false; sfx.place(); refreshButtons(); return;
+  }
   if (c.kind === 'pet') {
     c.pet.pos.copy(at);
     c.pet.putDown(!inHouse);
@@ -502,6 +531,7 @@ onPress($('btn-special'), () => {
 onPress($('btn-context'), () => {
   const c = G.context;
   if (c === 'enter') enterHouse();
+  else if (c === 'enterVilla') enterHouse('villa');
   else if (c === 'exit') exitHouse();
 });
 
@@ -846,7 +876,7 @@ function startMini(id) {
   if (!S.best) S.best = {};
   G.paused = true;
   const root = $('mini'); root.classList.remove('hidden');
-  const shirt = '#' + ((COLORS7.find(c => c.id === S.profile.cloth) || COLORS7[2]).hex).toString(16).padStart(6, '0');
+  const shirt = '#' + paletteHex(S.profile.cloth).toString(16).padStart(6, '0');
   new Baseball(root, {
     best: S.best.baseball || 0, shirt,
     onEnd: score => { S.best.baseball = Math.max(S.best.baseball || 0, score); persist(); },
@@ -869,13 +899,13 @@ function expandPanel() {
       b.disabled = done; b.onclick = onBuild; c.appendChild(b);
       grid.appendChild(c);
     };
-    card('🌿', '비닐하우스', '작은방 2 뒤쪽 문으로 가요. 동물과 새를 두고 연못도 꾸며요', !!E.green, () => {
+    card('🌿', '별장 비닐하우스', '집 뒤 떨어진 곳에 유리 별장을 지어요. 온실, 꽃방, 새 방이 있어요', !!E.green, () => {
       G.house.setGreen(true); G.world.setGreenhouse(true);
-      S.windows.g = S.windows.g || { open: false, cur: true }; applyWindowState();
-      sfx.happy(); closePanel(); toast('비닐하우스를 지었어요! 🌿 작은방 2의 뒤쪽 문으로 들어가요', 3800);
+      S.windows.g = S.windows.g || { open: false, cur: true }; S.windows.g2 = S.windows.g2 || { open: false, cur: true }; applyWindowState();
+      sfx.happy(); closePanel(); toast('별장 비닐하우스를 지었어요! 🌿 밖에 나가서 집 뒤로 가 보세요', 3800);
     });
     card('🏡', '마당', '집 앞 울타리. 현관문을 열어 두면 동물들이 마당에 나와 놀아요', !!E.yard, () => {
-      E.yard = true; E.frontOpen = true; G.world.setYard(true); persist();
+      E.yard = true; E.frontOpen = true; G.world.setYard(true); G.wild.syncYard(S.yardSparrows || 0, G.world.yardRect); persist();
       sfx.happy(); closePanel(); toast('마당을 만들었어요! 🏡 현관문이 열려 있으면 동물들이 마당에 나가요', 3800);
     });
     body.appendChild(grid);
@@ -892,12 +922,17 @@ function expandPanel() {
 function yardTick(force = false) {
   if (!G.pets) return;
   const E = S.expand || {};
+  // 낮에 가끔 참새가 마당에 내려앉음 (한 번 들어오면 스스로는 못 나감, 최대 6마리)
+  if (E.yard && G.world.yard && !G.dn.isNight && !G.weather.raining && (S.yardSparrows || 0) < 6 && Math.random() < 0.015) {
+    G.wild.yardLand(G.world.yardRect); S.yardSparrows = G.wild.yardBirds.length; persist();
+    if (G.mode === 'forest' && Math.hypot(G.player.pos.x - G.world.door.x, G.player.pos.z - G.world.door.z) < 25) toast('🐦 참새가 마당에 내려앉았어요. 울타리 안에서 놀아요');
+  }
   const can = E.yard && E.frontOpen && !G.dn.isNight && G.world.yard;
   for (const pt of G.pets) {
     if (pt.sub === 'carried' || pt.mode === 'walk') continue;
     if (pt.mode === 'yard' && (!can || force || Math.random() < 0.06)) {
       pt.goHome(); pt.setScene(G.house.scene); pt.pos.set(rand(-1, 1), 0, ROOM.d / 2 - 1.4);
-    } else if (pt.mode === 'home' && can && !['sleep', 'toBed', 'eat', 'toBowl', 'inHome'].includes(pt.sub) && Math.random() < 0.12) {
+    } else if (pt.mode === 'home' && can && !['sleep', 'toBed', 'eat', 'toBowl', 'inHome'].includes(pt.sub) && G.house.path(G.house.roomOf(pt.pos), G.house.roomById('living')) && Math.random() < 0.12) {
       pt.mode = 'yard'; pt.sub = 'idle'; pt.timer = 0.5; pt.skipItem = null;
       pt.setScene(G.forest);
       pt.pos.set(G.world.door.x + rand(-1, 1), 0, G.world.door.z + 0.6); pt.pos.y = height(pt.pos.x, pt.pos.z);
@@ -930,13 +965,46 @@ function syncFreeBirds(at = null) {
 
 // 창문 (집 안에서)
 onPress($('btn-window'), () => windowPanel());
-const WIN_NAMES = { fl: '문 왼쪽 창문', fr: '문 오른쪽 창문', l: '왼쪽 벽 창문', r: '오른쪽 벽 창문', b: '뒤쪽 벽 창문', g: '비닐하우스 창문' };
+// 메뉴 (집 안) : 아기 까치 모두 안기, 이 방 까치 내보내기, 참새 모두 안기
+onPress($('btn-menu'), () => menuPanel());
+function carryMany(list, what) {
+  if (!list.length) { toast(`집 안에 ${what}(이)가 없어요`); return; }
+  if (!pickUp({ kind: 'homes', obj: list[0].root, views: list })) return;
+  list.forEach(v => G.birds.take(v));
+  closePanel();
+  toast(`${what} ${list.length}마리를 안았어요 🤗`);
+}
+function menuPanel() {
+  const room = G.house.roomOf(G.player.pos);
+  openPanel('📋 메뉴', body => {
+    const col = el('div', ''); col.style.cssText = 'display:flex;flex-direction:column;gap:8px';
+    const btn = (label, fn) => { const b = el('button', 'p-btn green', label); b.style.cssText = 'font-size:17px;padding:12px'; b.onclick = fn; col.appendChild(b); return b; };
+    btn('🐣 아기 까치 모두 안기', () => carryMany(G.birds.viewsOf(b => b.kind === 'magpie' && b.stage === 'baby'), '아기 까치'));
+    btn(`🪟 이 방 까치 내보내기${room ? ` (${room.name})` : ''}`, () => {
+      const n = room ? G.birds.adultsIn(room).length : 0;
+      if (!n) { toast('이 방에는 어른 까치가 없어요'); return; }
+      body.innerHTML = '';
+      const q = el('div', 'p-info'); q.style.cssText = 'font-size:20px;text-align:center;font-weight:bold';
+      q.textContent = `진짜요? ${room.name}의 어른 까치 ${n}마리가 밖으로 나가요`;
+      const row = el('div', 'center'); row.style.cssText += ';gap:10px;margin-top:10px';
+      const yes = el('button', 'p-btn green', '네'), no = el('button', 'p-btn gray', '아니요');
+      yes.style.cssText = no.style.cssText = 'font-size:18px;padding:12px 28px';
+      yes.onclick = () => { const k = G.birds.sendOut(room); closePanel(); sfx.happy(); toast(`🐦 까치 ${k}마리를 밖으로 내보냈어요. 숲에서 만날 수 있어요`, 3200); };
+      no.onclick = () => menuPanel();
+      row.append(yes, no); body.append(q, row);
+    });
+    btn('🐦 참새 모두 안기', () => carryMany(G.birds.viewsOf(b => b.kind === 'sparrow'), '참새'));
+    body.appendChild(col);
+    body.appendChild(el('div', 'p-info', '알과 아기 까치는 내보내지 않아요. 안은 새는 ⬇️ 내려놓기로 놓아 줘요.'));
+  });
+}
+const WIN_NAMES = { fl: '거실 왼쪽 창문', fr: '거실 오른쪽 창문', l: '작은방 창문', r: '작은방 2 옆 창문', b: '작은방 2 뒤 창문', g2: '별장 꽃방 창문', g: '별장 새 방 창문' };
 function windowPanel() {
   openPanel('🪟 창문과 커튼', body => {
     const list = el('div', '');
     list.style.cssText = 'display:flex;flex-direction:column;gap:6px';
     for (const [k, nm] of Object.entries(WIN_NAMES)) {
-      if (k === 'g' && !(S.expand && S.expand.green)) continue;
+      if (k.startsWith('g') && !(S.expand && S.expand.green)) continue;
       const st = S.windows[k];
       const row = el('div', 'center');
       row.style.cssText += ';justify-content:space-between;gap:6px';
@@ -948,7 +1016,7 @@ function windowPanel() {
       row.append(lb, w, c); list.appendChild(row);
     }
     body.appendChild(list);
-    body.appendChild(el('div', 'p-info', '창문을 열면 바깥이 보여요. 창문과 커튼이 다 열려 있으면 까치가 밖으로 날아갈 수 있어요.<br>창문을 열어 두고 나가면 참새가 들어오기도 해요.'));
+    body.appendChild(el('div', 'p-info', '창문을 열면 그 방에 있는 참새가 밖으로 날아가요. 창문과 커튼이 다 열려 있으면 그 방의 까치도 날아갈 수 있어요.<br>창문으로 나간 새는 돌아오지 않아요. 숲에서 만날 수 있어요.'));
   });
 }
 function toggleWindowTap(key) {
@@ -1290,7 +1358,8 @@ function frame() {
 
     // 집 문 앞
     const nearDoor = !p.riding && Math.hypot(p.pos.x - G.world.door.x, p.pos.z - G.world.door.z) < 3;
-    setContext(nearDoor ? 'enter' : null);
+    const vd = G.world.villaDoor, nearVilla = vd && !p.riding && Math.hypot(p.pos.x - vd.x, p.pos.z - vd.z) < 3;
+    setContext(nearDoor ? 'enter' : nearVilla ? 'enterVilla' : null);
     renderer.render(G.forest, camera);
   } else {
     // 집 안 시점 : 좌우로 끌면 돌아보고, 위아래로 끌면 높이 (위로 올리면 집 전체가 보임)
@@ -1313,15 +1382,14 @@ function frame() {
     // 바깥벽 밖으로 나가지 않게 (앞쪽은 열려 있어 조금 여유)
     for (let k = 0; k < 12; k++) {
       const cx = camTarget.x + dir.x * dist, cz = camTarget.z + dir.z * dist;
-      const B = G.house.bounds;
+      const B = G.house.boundsAt(camTarget);
       if (cx > B.x0 && cx < B.x1 && cz > B.z0 && cz < B.z1 + 3) break;
       dist *= 0.85;
     }
     camera.position.copy(camTarget).addScaledVector(dir, Math.max(dist, 1.6));
     camera.lookAt(camTarget);
     G.house.fadeWalls(camera.position, p.pos, dt);
-    // 문 매트에 서면 나가기
-    if (p.pos.z > ROOM.d / 2 - 0.5 && Math.abs(p.pos.x) < 1.6 && !G.sleeping && !G.exiting) { G.exiting = true; exitHouse(); setTimeout(() => G.exiting = false, 1500); }
+    // 밖으로는 🚪 나가기 버튼으로만 (26.11.29)
     setContext('exit');
     renderer.render(G.house.scene, camera);
   }
@@ -1401,7 +1469,7 @@ function setContext(c) {
   const b = $('btn-context');
   if (!c) { b.style.display = 'none'; return; }
   b.style.display = '';
-  b.textContent = c === 'enter' ? `🏠 ${S.profile.houseName} 들어가기` : '🚪 나가기';
+  b.textContent = c === 'enter' ? `🏠 ${S.profile.houseName} 들어가기` : c === 'enterVilla' ? '🌿 별장 들어가기' : '🚪 나가기';
 }
 
 resize();
@@ -1412,4 +1480,4 @@ frame();
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 테스트용 핸들 (개발자 도구에서 사용)
-window.__T = { hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, sparrowVisit };
+window.__T = { hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel };
