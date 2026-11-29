@@ -154,3 +154,16 @@ button { font-family: inherit; cursor: pointer; border: none; }
 .chat-form input:focus { border-color: #e7799f; }
 .chat-form .p-btn { margin: 0; }
 .chat-quick { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 4px; }
+
+/* 26.11.29 E : 비행기로 마을 옮겨 가는 화면 (5초) */
+#flight { position: fixed; inset: 0; z-index: 51; background: linear-gradient(#6fc2ff, #d8f0ff); opacity: 0; pointer-events: none; transition: opacity .6s; overflow: hidden; }
+#flight.on { opacity: 1; pointer-events: auto; }
+#flight .fl-text { position: absolute; left: 0; right: 0; bottom: 16%; text-align: center; color: #fff; font-size: 28px; font-weight: bold; text-shadow: 0 2px 6px rgba(40,80,140,.5); }
+#flight .fl-plane { position: absolute; top: 34%; left: -20%; font-size: 72px; }
+#flight .fl-cloud { position: absolute; font-size: 90px; opacity: .9; }
+#flight .c1 { top: 10%; } #flight .c2 { top: 52%; font-size: 70px; } #flight .c3 { top: 24%; font-size: 110px; }
+#flight.on .fl-plane { animation: fl-plane 5s linear forwards; }
+#flight.on .fl-cloud { animation: fl-cloud 5s linear forwards; }
+#flight.on .c1 { left: 80%; } #flight.on .c2 { left: 110%; animation-delay: -1.5s; } #flight.on .c3 { left: 140%; animation-delay: -3s; }
+@keyframes fl-plane { from { left: -20%; transform: translateY(0); } 50% { transform: translateY(-14px); } to { left: 110%; transform: translateY(0); } }
+@keyframes fl-cloud { from { transform: translateX(0); } to { transform: translateX(-160vw); } }
