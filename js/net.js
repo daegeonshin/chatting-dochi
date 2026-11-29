@@ -1,5 +1,6 @@
 // 친구 서버 (Firebase Realtime Database + 익명 로그인)
 // 방 구조 : rooms/{초대코드}/ meta, slots(집 자리), members(닉네임과 꾸미기), pos(지금 위치), chat, kicked
+//   26.11.29 : world(같이 쓰는 밤낮), wild(숲 동물 모습), wildev(동물 안기 알림), bell(초인종), homes(놀러 온 친구가 보는 우리 집)
 // 주소에 ?netmock=1 을 붙이면 서버 없이 같은 브라우저 탭끼리 시험 (개발용)
 import { FIREBASE_CONFIG } from './firebase-config.js';
 import { cleanChat, cleanName } from './chatfilter.js';
@@ -178,6 +179,11 @@ export class Net {
       this.h.onMembers && this.h.onMembers(this.members);
     }, fail));
     this.unsubs.push(this.db.listen(base + '/pos', v => { this.pos = v || {}; this.h.onPos && this.h.onPos(this.pos); }, () => {}));
+    this.unsubs.push(this.db.listen(base + '/world', v => { if (v && v.by !== this.uid) this.h.onWorld && this.h.onWorld(v); }, () => {}));
+    this.unsubs.push(this.db.listen(base + '/wild', v => { if (v && v.by !== this.uid) this.h.onWild && this.h.onWild(v); }, () => {}));
+    this.unsubs.push(this.db.listenAdded(base + '/wildev', 30, (k, v) => { if (v && v.u !== this.uid) this.h.onWildEv && this.h.onWildEv(k, v); }, () => {}));
+    this.unsubs.push(this.db.listen(base + '/bell/' + this.uid, v => { this.h.onBell && this.h.onBell(v || {}); }, () => {}));
+    this.unsubs.push(this.db.listen(base + '/homes', v => { this.homes = v || {}; this.h.onHomes && this.h.onHomes(this.homes); }, () => {}));
     this.unsubs.push(this.db.listenAdded(base + '/chat', 40, (k, v) => {
       if (!v || typeof v.m !== 'string') return;
       this.h.onChat && this.h.onChat({ id: k, uid: v.u, name: cleanName(v.n), text: cleanChat(v.m), t: v.t });
@@ -198,6 +204,41 @@ export class Net {
     this.db.set('rooms/' + this.S.room.code + '/pos/' + this.uid, { ...st, t: this.db.now() }).catch(() => {});
   }
 
+  get base() { return 'rooms/' + this.S.room.code; }
+  get live() { return !!(this.db && this.S.room); }
+  // 같이 쓰는 밤낮
+  setWorld(clock) { if (this.live) this.db.set(this.base + '/world', { phase: clock.phase, start: Math.round(clock.start), by: this.uid }).catch(() => {}); }
+  // 숲 동물 모습 (초당 2번 정도)
+  sendWild(str) {
+    if (!this.live) return;
+    const now = performance.now();
+    if (now - (this.wildSent || 0) < 550) return;
+    this.wildSent = now;
+    this.db.set(this.base + '/wild', { by: this.uid, t: this.db.now(), s: str.slice(0, 4000) }).catch(() => {});
+  }
+  wildEvent(ev) { if (this.live) this.db.push(this.base + '/wildev', { ...ev, u: this.uid, t: this.db.now() }).catch(() => {}); }
+  clearWildEvent(k) { if (this.live) this.db.set(this.base + '/wildev/' + k, null).catch(() => {}); }
+  // 초인종 : 누르기, 대답하기, 지우기
+  ring(to) { return this.live ? this.db.set(this.base + '/bell/' + to + '/' + this.uid, { n: cleanName(this.S.profile.name), st: 'ring', t: this.db.now() }) : Promise.reject(); }
+  answer(from, ok) { if (this.live) this.db.set(this.base + '/bell/' + this.uid + '/' + from, { n: cleanName(this.S.profile.name), st: ok ? 'ok' : 'no', t: this.db.now() }).catch(() => {}); }
+  getBell(to) { return this.live ? this.db.get(this.base + '/bell/' + to + '/' + this.uid) : Promise.resolve(null); }
+  clearBell(to, from) { if (this.live) this.db.set(this.base + '/bell/' + to + '/' + from, null).catch(() => {}); }
+  // 내가 누른 초인종 대답 기다리기
+  watchBell(to, cb) {
+    if (!this.live) return () => {};
+    if (this.bellUnsub) this.bellUnsub();
+    this.bellUnsub = this.db.listen(this.base + '/bell/' + to + '/' + this.uid, v => cb(v), () => {});
+    return this.bellUnsub;
+  }
+  // 우리 집 모습 올리기 (바뀌었을 때만)
+  sendHome(h) {
+    if (!this.live) return;
+    const key = JSON.stringify(h);
+    if (key === this.homeKey) return;
+    this.homeKey = key;
+    this.db.set(this.base + '/homes/' + this.uid, { ...h, t: this.db.now() }).catch(() => { this.homeKey = ''; });
+  }
+
   async say(text) {
     const m = cleanChat(text);
     if (!m || !this.db || !this.S.room) return false;
@@ -210,11 +251,11 @@ export class Net {
     const room = this.S.room;
     if (room && this.db) {
       const base = 'rooms/' + room.code;
-      try { await this.db.update(base, { ['pos/' + this.uid]: null, ['members/' + this.uid]: null, ['slots/' + room.slot]: null }); } catch (e) { console.warn(e); }
+      try { await this.db.update(base, { ['pos/' + this.uid]: null, ['homes/' + this.uid]: null, ['members/' + this.uid]: null, ['slots/' + room.slot]: null }); } catch (e) { console.warn(e); }
     }
     this.stop();
   }
-  stop() { this.unsubs.forEach(u => { try { u(); } catch { /* */ } }); this.unsubs = []; this.members = {}; this.pos = {}; this.meta = null; }
+  stop() { this.unsubs.forEach(u => { try { u(); } catch { /* */ } }); this.unsubs = []; if (this.bellUnsub) this.bellUnsub(); this.members = {}; this.pos = {}; this.meta = null; this.homes = {}; }
 
   // 방장 : 내보내기, 잠그기
   async kick(uid) {

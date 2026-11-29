@@ -493,6 +493,17 @@ export class World {
     this.friendHouses[slot] = { mesh: h, box, winMat: tmp.windowMat, label: tmp.houseLabel, door: new THREE.Vector3(pos[0], 0, pos[1] + HB.door) };
     return this.friendHouses[slot];
   }
+  setFriendVilla(slot, on) {
+    this.friendVillas = this.friendVillas || {};
+    const old = this.friendVillas[slot];
+    if (old) { this.group.remove(old.mesh); this.boxes.splice(this.boxes.indexOf(old.box), 1); delete this.friendVillas[slot]; }
+    const v = VILLAS[slot];
+    if (!on || !v) return;
+    const g = makeVilla('🌿 친구 별장'); g.position.set(v[0], 0, v[1]); this.group.add(g);
+    const box = { x0: v[0] - VILLA_W / 2 - 0.1, x1: v[0] + VILLA_W / 2 + 0.1, z0: v[1] - VILLA_D / 2 - 0.1, z1: v[1] + VILLA_D / 2 + 0.1 };
+    this.boxes.push(box);
+    this.friendVillas[slot] = { mesh: g, box };
+  }
   removeFriendHouse(slot) {
     const f = this.friendHouses[slot]; if (!f) return;
     this.group.remove(f.mesh);

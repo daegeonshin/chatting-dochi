@@ -629,7 +629,16 @@ export class House {
     if (!ra || !rb) return null;
     const p = this.path(ra, rb);
     if (!p) return null;
-    return p.map(d => d.axis === 'z' ? new THREE.Vector3(d.c, 1.25, d.at) : new THREE.Vector3(d.at, 1.25, d.c));
+    // 문과 문 사이에는 지나가는 방 가운데를 거침 (같은 벽 줄의 두 문을 곧장 날면 벽을 지나가므로)
+    const out = []; let cur = ra;
+    p.forEach((d, i) => {
+      if (i > 0) out.push(new THREE.Vector3((cur.x0 + cur.x1) / 2, 1.25, (cur.z0 + Math.min(cur.z1, this.zMax(cur))) / 2));
+      // 문 앞 → 문 뒤 (벽 두께를 비스듬히 스치지 않게 문을 똑바로 지나감)
+      const side = d.axis === 'z' ? Math.sign((cur.z0 + cur.z1) / 2 - d.at) : Math.sign((cur.x0 + cur.x1) / 2 - d.at);
+      for (const k of [side, -side]) out.push(d.axis === 'z' ? new THREE.Vector3(d.c, 1.25, d.at + k * 0.6) : new THREE.Vector3(d.at + k * 0.6, 1.25, d.c));
+      cur = this.roomById(d.a === cur.id ? d.b : d.a);
+    });
+    return out;
   }
   // 방 안에 머물게 (벽에서 조금 띄움)
   keepIn(p, room, m = 0.35) {

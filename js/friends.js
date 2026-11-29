@@ -25,12 +25,14 @@ export function packMe(G, walkers) {
   const p = G.player;
   const r2 = v => Math.round(v * 100) / 100;
   const pets = walkers.slice(0, 4).map(w => [w.data.type, w.data.color, r2(w.pos.x), r2(w.pos.y), r2(w.pos.z), r2(w.yaw || 0)].join(',')).join(';');
-  return { m: G.mode === 'house' ? 'house' : 'forest', x: r2(p.pos.x), y: r2(p.pos.y), z: r2(p.pos.z), a: r2(p.yaw), r: p.riding || '', s: G.sleeping ? 1 : 0, pt: pets };
+  const st = { m: G.mode === 'forest' ? 'forest' : 'house', x: r2(p.pos.x), y: r2(p.pos.y), z: r2(p.pos.z), a: r2(p.yaw), r: p.riding || '', s: G.sleeping ? 1 : 0, pt: G.mode === 'forest' ? pets : '' };
+  if (st.m === 'house') st.h = G.visit ? G.visit.slot : (G.mySlot || 0); // 어느 집 안인지 (놀러 간 친구 집이면 그 집 번호)
+  return st;
 }
 
 class Friend {
-  constructor(uid, member, scene) {
-    this.uid = uid; this.scene = scene;
+  constructor(uid, member, scene, group) {
+    this.uid = uid; this.scene = scene; this.group = group;
     this.root = new THREE.Group();
     this.body = new THREE.Group(); this.root.add(this.body);
     this.target = new THREE.Vector3(); this.yaw = 0; this.goalYaw = 0;
@@ -89,7 +91,9 @@ class Friend {
     const k = JSON.stringify(st || null);
     if (k !== this.stKey) { this.stKey = k; this.rx = Date.now(); } // 폰 시계가 달라도 되게, 받은 시각으로 판단
     this.st = st;
-    this.visible = !!(st && st.m === 'forest');
+    // 지금 내가 보는 곳(숲, 또는 어느 집 안)에 있는 친구만 보임
+    this.where = !st ? '' : st.m === 'house' ? 'h' + (typeof st.h === 'number' ? st.h : -1) : 'forest';
+    this.visible = this.where !== '' && this.where === this.group.viewKey;
     if (!this.visible) return;
     const wasHidden = !this.root.visible;
     this.target.set(num(st.x), num(st.y, -20, 80), num(st.z));
@@ -117,7 +121,7 @@ class Friend {
     this.yaw = angleLerp(this.yaw, this.goalYaw, 1 - Math.exp(-dt * 10));
     this.body.rotation.y = this.yaw;
     const sp = before.distanceTo(this.root.position) / Math.max(dt, 1e-3);
-    const ground = height(this.root.position.x, this.root.position.z);
+    const ground = this.group.viewKey === 'forest' ? height(this.root.position.x, this.root.position.z) : 0;
     const air = !this.ride && this.root.position.y > ground + 0.25;
     this.avatar.update(dt, clamp(sp / 5, 0, 1.4), air);
     if (this.vehicle) animateVehicle(this.vehicle, this.ride, sp, dt);
@@ -141,6 +145,8 @@ export class Friends {
     this.scene = scene; this.world = world; this.myUid = myUid;
     this.list = new Map(); // uid → Friend
     this.houseKeys = {};   // slot → 집 모양 키
+    this.view = scene; this.viewKey = 'forest'; // 지금 보는 곳 (숲, 'h' + 집 번호)
+    this.villas = {};
   }
   setMembers(members) {
     const seen = new Set();
@@ -148,7 +154,7 @@ export class Friends {
       if (uid === this.myUid || !m || typeof m !== 'object') continue;
       seen.add(uid);
       let f = this.list.get(uid);
-      if (!f) { f = new Friend(uid, m, this.scene); this.list.set(uid, f); } else f.setMember(m);
+      if (!f) { f = new Friend(uid, m, this.view, this); this.list.set(uid, f); } else f.setMember(m);
       f.slot = m.slot;
     }
     for (const [uid, f] of this.list) if (!seen.has(uid)) { f.dispose(); this.list.delete(uid); }
@@ -167,12 +173,31 @@ export class Friends {
       this.houseKeys[s] = key;
     }
   }
-  setPos(pos) { for (const [uid, f] of this.list) f.setPos(pos && pos[uid]); }
+  setPos(pos) { this.lastPos = pos; for (const [uid, f] of this.list) f.setPos(pos && pos[uid]); }
+  // 보는 곳이 바뀌면 친구 모습을 그 장면으로 옮김
+  setView(scene, key) {
+    if (this.view === scene && this.viewKey === key) return;
+    this.view = scene; this.viewKey = key;
+    for (const f of this.list.values()) {
+      f.dispose(); f.scene = scene; scene.add(f.root); f.pets.forEach(p => scene.add(p.m));
+      f.root.visible = false;
+    }
+    if (this.lastPos) this.setPos(this.lastPos);
+  }
+  // 친구 별장 (친구가 보낸 집 모습에 별장이 있으면)
+  setVillas(homes) {
+    for (const f of this.list.values()) {
+      const h = homes && homes[f.uid], on = !!(h && h.g);
+      if (!!this.villas[f.slot] === on) continue;
+      this.world.setFriendVilla(f.slot, on); this.villas[f.slot] = on;
+    }
+  }
+  bySlot(slot) { return [...this.list.values()].find(f => f.slot === slot) || null; }
   say(uid, text) { const f = this.list.get(uid); if (f) f.say(text); }
   online() { return [...this.list.values()].filter(f => f.isOnline()); }
   update(dt, night) {
     for (const f of this.list.values()) f.update(dt);
     for (const h of Object.values(this.world.friendHouses)) if (h.winMat) h.winMat.emissive.setHex(night > 0.4 ? 0xffc86a : 0x000000);
   }
-  clear() { for (const f of this.list.values()) f.dispose(); this.list.clear(); for (const s of Object.keys(this.houseKeys)) this.world.removeFriendHouse(+s); this.houseKeys = {}; }
+  clear() { for (const f of this.list.values()) f.dispose(); this.list.clear(); for (const s of Object.keys(this.houseKeys)) this.world.removeFriendHouse(+s); this.houseKeys = {}; for (const sl of Object.keys(this.villas)) this.world.setFriendVilla(+sl, false); this.villas = {}; }
 }

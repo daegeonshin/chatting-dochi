@@ -144,16 +144,18 @@ export class Wildlife {
     this.sparrows = []; this.sparrowTimer = 2; this.flockId = 0;
     this.yardBirds = []; // 마당에 들어온 참새 (스스로는 못 나감)
     this.magpies = []; this.nests = [];
+    this.nid = 0; this.remote = false; this.gone = new Map(); // 친구와 같이 볼 때 : 번호, 남이 움직이는 중인지, 방금 내가 데려간 번호
     const trees = world.trees.filter(t => Math.hypot(t.x, t.z) < 75 && t.type !== 'pine');
     for (let i = 0; i < 5; i++) {
       const m = makeMagpie('black'); this.group.add(m);
       const tr = pick(trees);
-      const mp = { m, tree: tr, state: 'perch', timer: rand(3, 10), from: new THREE.Vector3(), to: new THREE.Vector3(), k: 0, dur: 1, partner: null, leader: false, paired: 0, color: 'black', ph: Math.random() * 6 };
+      const mp = { id: this.newId(), m, tree: tr, state: 'perch', timer: rand(3, 10), from: new THREE.Vector3(), to: new THREE.Vector3(), k: 0, dur: 1, partner: null, leader: false, paired: 0, color: 'black', ph: Math.random() * 6 };
       this.perchSpot(tr, m.position);
       this.magpies.push(mp);
     }
   }
 
+  newId() { return (++this.nid).toString(36) + Math.floor(Math.random() * 1296).toString(36); }
   // 나뭇잎 표면 위에 앉는 자리 (나무에 꽂히지 않게)
   perchSpot(tr, out, side = Math.random() * 6.28, frac = rand(0.15, 0.5)) {
     if (!tr.cr) return out.set(tr.x, tr.y + tr.cy + 0.02, tr.z);
@@ -185,7 +187,7 @@ export class Wildlife {
     const la = Math.random() * 6.28, lr = rand(1, POND.r - 4);
     const to = new THREE.Vector3(POND.x + Math.cos(la) * lr, -0.47, POND.z + Math.sin(la) * lr);
     const dir = to.clone().sub(from).setY(0).normalize();
-    const fam = { ducks: [], state: 'arrive', life: 0, maxLife: rand(300, 540), fleeCool: 0 };
+    const fam = { id: this.newId(), ducks: [], state: 'arrive', life: 0, maxLife: rand(300, 540), fleeCool: 0 };
     for (let i = 0; i <= babies; i++) {
       const m = makeDuck(i > 0); this.group.add(m);
       const off = dir.clone().multiplyScalar(-i * 0.9);
@@ -236,6 +238,7 @@ export class Wildlife {
       // 헤엄 : 엄마가 앞장서고 아기들은 줄줄이. 다가가면 연못 안에서 가장 먼 곳으로
       const dp = Math.hypot(px - mom.m.position.x, pz - mom.m.position.z);
       if (dp < 7 && !player.flying && fam.fleeCool <= 0) { fam.target = this.pondFarthest(px, pz); fam.fast = true; fam.fleeCool = 2.5; sfx.quack(0.12); }
+      else if (fam.fleeCool <= 0) { const o = this.others.find(o => Math.hypot(o.x - mom.m.position.x, o.z - mom.m.position.z) < 7 && o.y < 3); if (o) { fam.target = this.pondFarthest(o.x, o.z); fam.fast = true; fam.fleeCool = 2.5; } }
       if (!fam.target || (!fam.fast && Math.random() < dt * 0.08)) {
         const a = Math.random() * 6.28, r = rand(1, POND.r - 3.5);
         fam.target = { x: POND.x + Math.cos(a) * r, z: POND.z + Math.sin(a) * r }; fam.fast = false;
@@ -278,7 +281,7 @@ export class Wildlife {
       const gx = x + rand(-1.8, 1.8), gz = z + rand(-1.8, 1.8);
       const gy = height(gx, gz);
       m.position.set(gx + rand(-6, 6), gy + 14, gz + rand(-6, 6));
-      this.sparrows.push({ m, flock, state: 'land', gx, gz, gy, yaw: rand(0, 6.28), timer: rand(0.5, 2), vel: new THREE.Vector3(), life: 0, hop: 0 });
+      this.sparrows.push({ id: this.newId(), m, flock, state: 'land', gx, gz, gy, yaw: rand(0, 6.28), timer: rand(0.5, 2), vel: new THREE.Vector3(), life: 0, hop: 0 });
     }
   }
   flyAway(s, px, pz) {
@@ -294,7 +297,7 @@ export class Wildlife {
     const flocks = new Set(this.sparrows.filter(s => s.state !== 'fly').map(s => s.flock));
     if (!night && !rain && flocks.size < 3 && this.sparrows.length < 16) {
       this.sparrowTimer -= dt;
-      if (this.sparrowTimer <= 0) { this.spawnSparrows(px, pz); this.sparrowTimer = rand(5, 13); }
+      if (this.sparrowTimer <= 0) { const o = this.others.length && Math.random() < this.others.length / (this.others.length + 1) ? pick(this.others) : { x: px, z: pz }; this.spawnSparrows(o.x, o.z); this.sparrowTimer = rand(5, 13); }
     }
     const scaredFlocks = new Set();
     const win = null; // 26.11.29 창문으로는 새가 들어오지 않음 (비 오면 나무 밑으로만)
@@ -334,6 +337,7 @@ export class Wildlife {
         } else m.position.y = height(m.position.x, m.position.z);
         H.rotation.x = (!s.shelter && Math.sin(t * 9 + i * 2) > 0.3) ? 0.9 : 0;
         if (dp < 4.5 && Math.abs(player.pos.y - m.position.y) < 6) scaredFlocks.add(s.flock);
+        else if (this.others.some(o => Math.hypot(o.x - m.position.x, o.z - m.position.z) < 4.5 && Math.abs(o.y - m.position.y) < 6)) scaredFlocks.add(s.flock);
         if (Math.random() < dt * 0.06 && dp < 30) sfx.tweet(0.03);
       } else if (s.state === 'toHouse') {
         s.k += dt / s.dur;
@@ -371,6 +375,7 @@ export class Wildlife {
     const night = this.ctx.isNight() || this.ctx.nightLevel() > 0.45;
     const rain = this.ctx.weather.raining;
     for (const mp of this.magpies) {
+      if (mp.remote) continue;
       const m = mp.m;
       m.visible = !night; // 밤에는 길가 새가 안 보임
       if (night) continue;
@@ -391,7 +396,7 @@ export class Wildlife {
         if (mp.sheltered) continue;
         // 짝 : 혼자인 까치끼리 만나면 한 마리가 따라다님
         if (!mp.partner && mp.timer < 1 && Math.random() < dt * 0.5) {
-          const other = this.magpies.find(o => o !== mp && !o.partner && o.state === 'perch' && !o.sheltered && o.m.position.distanceTo(m.position) < 35);
+          const other = this.magpies.find(o => o !== mp && !o.remote && !o.partner && o.state === 'perch' && !o.sheltered && o.m.position.distanceTo(m.position) < 35);
           if (other && Math.random() < 0.4) { mp.partner = other; other.partner = mp; mp.leader = true; other.leader = false; mp.paired = 0; other.paired = 0; }
         }
         if (mp.partner) mp.paired += dt;
@@ -451,7 +456,7 @@ export class Wildlife {
     g.position.copy(pos).y += 0.05;
     g.scale.setScalar(0.3);
     this.group.add(g);
-    const n = { tree: tr, group: g, eggs: [], built: 0, layAt: Infinity, color: breedColor(mp.color, mp.partner.color), perch: pos.clone().add(new THREE.Vector3(0.45, 0, 0)) };
+    const n = { id: this.newId(), tree: tr, group: g, eggs: [], built: 0, layAt: Infinity, color: breedColor(mp.color, mp.partner.color), perch: pos.clone().add(new THREE.Vector3(0.45, 0, 0)) };
     this.nests.push(n);
     mp.nest = n; mp.partner.nest = n;
     return n;
@@ -473,10 +478,153 @@ export class Wildlife {
       f.m.rotation.x = f.jump >= 0 ? Math.cos(f.jump * Math.PI / 0.9) * -0.8 : 0;
       f.m.userData.tail.rotation.y = Math.sin(t * 8 + f.a) * 0.4;
     }
+    if (this.remote) { this.updateRemote(dt); this.updateYard(dt); this.updateMagpies(dt, px, pz); return; } // 내 까치(이름표)만 내가 움직임
     this.updateDucks(dt, px, pz, player);
     this.updateSparrows(dt, px, pz, player);
     this.updateYard(dt);
     this.updateMagpies(dt, px, pz);
+  }
+
+  // ───────── 친구와 같은 숲 (26.11.29) ─────────
+  // 접속한 사람 중 한 명(집 번호가 가장 작은 사람)이 동물을 움직이고 모습을 보냄. 나머지는 받은 모습을 그림
+  get others() { return (this.ctx.others && this.ctx.others()) || []; }
+  pack() {
+    const f = v => Math.round(v * 10) / 10, out = [];
+    out.push(this.sparrows.filter(s => s.state !== 'gone').map(s => [s.id, f(s.m.position.x), f(s.m.position.y), f(s.m.position.z), f(s.yaw || 0), s.state[0]].join(',')).join(';'));
+    out.push(this.magpies.filter(mp => !mp.mine && !mp.remote).map(mp => [mp.id, mp.color, f(mp.m.position.x), f(mp.m.position.y), f(mp.m.position.z), f(mp.m.rotation.y), mp.m.visible ? (mp.state === 'fly' ? 'f' : 'p') : 'h'].join(',')).join(';'));
+    out.push(this.families.map(fam => fam.id + ',' + fam.state[0] + ',' + fam.ducks.map(d => [f(d.m.position.x), f(d.m.position.y), f(d.m.position.z), f(d.yaw), d.baby ? 1 : 0].join(' ')).join('/')).join(';'));
+    out.push(this.nests.map(n => [n.id, f(n.group.position.x), f(n.group.position.y), f(n.group.position.z), n.color, n.eggs.length, f(n.built)].join(',')).join(';'));
+    return out.join('#');
+  }
+  // 내가 움직이다가 남에게 넘기거나, 받다가 내가 맡을 때 : 남의 동물은 모두 지움
+  setRemote(on) {
+    if (this.remote === on) return;
+    this.remote = on;
+    for (const s2 of this.sparrows) this.group.remove(s2.m);
+    this.sparrows = [];
+    for (const mp of this.magpies.filter(x => !x.mine)) { this.group.remove(mp.m); if (mp.partner) { mp.partner.partner = null; } }
+    this.magpies = this.magpies.filter(x => x.mine);
+    for (const fam of this.families) fam.ducks.forEach(d => this.group.remove(d.m));
+    this.families = [];
+    for (const n of this.nests) this.group.remove(n.group);
+    this.nests = [];
+    for (const mp of this.magpies) { mp.nest = null; mp.partner = null; }
+    if (!on) for (let i = 0; i < 5; i++) this.addMagpie(); // 내가 맡으면 까치 다시 날아옴
+  }
+  applyRemote(str) {
+    const now = performance.now();
+    for (const [k, t] of this.gone) if (now - t > 6000) this.gone.delete(k);
+    const [S = '', M = '', D = '', N = ''] = String(str).split('#');
+    const rows = x => x ? x.split(';').map(r => r.split(',')) : [];
+    const n = v => { const x = +v; return isFinite(x) ? Math.max(-500, Math.min(500, x)) : 0; };
+    // 참새
+    const seenS = new Set();
+    for (const r of rows(S)) {
+      const id = r[0]; if (this.gone.has(id)) continue; seenS.add(id);
+      let s2 = this.sparrows.find(x => x.id === id);
+      if (!s2) { const m = makeSparrow(); this.group.add(m); m.position.set(n(r[1]), n(r[2]), n(r[3])); s2 = { id, m, remote: true, tgt: new THREE.Vector3(), yaw: n(r[4]), vel: new THREE.Vector3() }; this.sparrows.push(s2); }
+      s2.tgt.set(n(r[1]), n(r[2]), n(r[3])); s2.goalYaw = n(r[4]);
+      s2.state = { p: 'peck', l: 'land', f: 'fly', g: 'gone' }[r[5]] || 'peck';
+    }
+    this.sparrows = this.sparrows.filter(x => { if (x.remote && !seenS.has(x.id)) { this.group.remove(x.m); return false; } return true; });
+    // 까치
+    const seenM = new Set();
+    for (const r of rows(M)) {
+      const id = r[0]; if (this.gone.has(id)) continue; seenM.add(id);
+      let mp = this.magpies.find(x => x.id === id);
+      const color = /^[a-z]{2,10}$/.test(r[1]) ? r[1] : 'black';
+      if (!mp) { const m = makeMagpie(color); this.group.add(m); m.position.set(n(r[2]), n(r[3]), n(r[4])); mp = { id, m, remote: true, color, tgt: new THREE.Vector3(), ph: Math.random() * 6 }; this.magpies.push(mp); }
+      if (mp.color !== color) this.dye(mp.m, color, true);
+      mp.tgt.set(n(r[2]), n(r[3]), n(r[4])); mp.goalYaw = n(r[5]);
+      mp.state = r[6] === 'f' ? 'fly' : 'perch'; mp.hidden = r[6] === 'h';
+    }
+    this.magpies = this.magpies.filter(x => { if (x.remote && !seenM.has(x.id)) { this.group.remove(x.m); return false; } return true; });
+    // 오리 가족
+    const seenD = new Set();
+    for (const r of rows(D)) {
+      const id = r[0]; if (this.gone.has(id)) continue; seenD.add(id);
+      const list = (r[2] || '').split('/').filter(Boolean).map(q => q.split(' '));
+      let fam = this.families.find(x => x.id === id);
+      if (fam && fam.ducks.length !== list.length) { fam.ducks.forEach(d => this.group.remove(d.m)); this.families.splice(this.families.indexOf(fam), 1); fam = null; }
+      if (!fam) {
+        fam = { id, remote: true, ducks: list.map(q => { const m = makeDuck(q[4] === '1'); this.group.add(m); m.position.set(n(q[0]), n(q[1]), n(q[2])); return { m, baby: q[4] === '1', yaw: n(q[3]), tgt: new THREE.Vector3() }; }) };
+        this.families.push(fam);
+      }
+      fam.state = { a: 'arrive', s: 'swim', l: 'leave' }[r[1]] || 'swim';
+      fam.ducks.forEach((d, i) => { const q = list[i]; d.tgt.set(n(q[0]), n(q[1]), n(q[2])); d.goalYaw = n(q[3]); });
+    }
+    this.families = this.families.filter(x => { if (x.remote && !seenD.has(x.id)) { x.ducks.forEach(d => this.group.remove(d.m)); return false; } return true; });
+    // 숲 둥지와 알
+    const seenN = new Set();
+    for (const r of rows(N)) {
+      const id = r[0]; seenN.add(id);
+      let ne = this.nests.find(x => x.id === id);
+      if (!ne) { const g = makeNestMesh(); this.group.add(g); ne = { id, group: g, eggs: [], remote: true }; this.nests.push(ne); }
+      ne.group.position.set(n(r[1]), n(r[2]), n(r[3])); ne.group.scale.setScalar(0.3 + Math.min(1, n(r[6])) * 0.7);
+      ne.color = /^[a-z]{2,10}$/.test(r[4]) ? r[4] : 'black';
+      const cnt = this.gone.has(id) ? Math.min(ne.eggs.length, Math.max(0, Math.min(3, n(r[5])))) : Math.max(0, Math.min(3, n(r[5])));
+      while (ne.eggs.length > cnt) ne.group.remove(ne.eggs.pop());
+      while (ne.eggs.length < cnt) { const i = ne.eggs.length, e = makeEgg(); e.position.set((i - 1) * 0.17, 0.06, (i % 2) * 0.06); e.userData.wildEgg = ne; ne.group.add(e); ne.eggs.push(e); }
+    }
+    this.nests = this.nests.filter(x => { if (x.remote && !seenN.has(x.id)) { this.group.remove(x.group); return false; } return true; });
+  }
+  updateRemote(dt) {
+    const t = this.t, k = 1 - Math.exp(-dt * 6);
+    for (const s2 of this.sparrows) {
+      const m = s2.m, W = m.userData.wings;
+      m.position.lerp(s2.tgt, k);
+      if (m.position.distanceTo(s2.tgt) > 15) m.position.copy(s2.tgt);
+      s2.yaw = angleLerp(s2.yaw || 0, s2.goalYaw || 0, k); m.rotation.y = s2.yaw;
+      const flying = s2.state !== 'peck';
+      W.forEach((w, i) => w.rotation.z = flying ? (i ? -1 : 1) * Math.sin(t * 32) * 1 : 0);
+      m.userData.head.rotation.x = !flying && Math.sin(t * 9 + m.position.x) > 0.3 ? 0.9 : 0;
+    }
+    for (const mp of this.magpies) {
+      if (!mp.remote) continue;
+      const m = mp.m;
+      m.visible = !mp.hidden;
+      const before = m.position.clone();
+      m.position.lerp(mp.tgt, k);
+      if (m.position.distanceTo(mp.tgt) > 20) m.position.copy(mp.tgt);
+      m.rotation.y = angleLerp(m.rotation.y, mp.goalYaw || 0, k);
+      poseMagpie(m, mp.state === 'fly' && before.distanceTo(m.position) > dt * 0.5 ? 'fly' : 'perch', t + mp.ph, mp.ph);
+    }
+    for (const fam of this.families) fam.ducks.forEach((d, i) => {
+      const m = d.m; m.position.lerp(d.tgt, k);
+      if (m.position.distanceTo(d.tgt) > 15) m.position.copy(d.tgt);
+      d.yaw = angleLerp(d.yaw, d.goalYaw || 0, k); m.rotation.y = d.yaw;
+      const flying = fam.state !== 'swim';
+      m.userData.wings.forEach((w, s3) => w.rotation.z = (s3 ? -1 : 1) * (flying ? Math.sin(t * 20 + i) * 1.1 : 0));
+      m.userData.legs.forEach(L => L.rotation.x = flying ? 0.9 : 0);
+    });
+  }
+  // 남이 움직이는 숲에서 내가 한 일 → 움직이는 사람에게 알림
+  tell(ev) { if (this.ctx.sendEv) this.ctx.sendEv(ev); }
+  forget(id) { this.gone.set(id, performance.now()); }
+  // 친구가 한 일 (내가 움직이는 쪽일 때)
+  onEvent(ev) {
+    if (this.remote || !ev) return;
+    const num = (v, d = 0) => (typeof v === 'number' && isFinite(v)) ? v : d;
+    if (ev.k === 'take') {
+      const si = this.sparrows.findIndex(x => x.id === ev.id);
+      if (si >= 0) { this.group.remove(this.sparrows[si].m); this.sparrows.splice(si, 1); return; }
+      const mp = this.magpies.find(x => x.id === ev.id && !x.mine);
+      if (mp) { if (ev.c) { this.dye(mp.m, ev.c); return; } this.takeBird(mp.m); return; }
+      const fam = this.families.find(x => x.id === ev.id);
+      if (fam) { this.takeDuck(fam.ducks[0].m); return; }
+      const ne = this.nests.find(x => x.id === ev.id);
+      if (ne && ne.eggs.length) this.takeEgg(ne.eggs[ne.eggs.length - 1]);
+    } else if (ev.k === 'rel') {
+      const pos = new THREE.Vector3(num(ev.x), num(ev.y), num(ev.z));
+      this.release(ev.c === 'sparrow' ? 'sparrow' : 'magpie', /^[a-z]{2,10}$/.test(ev.c || '') && ev.c !== 'sparrow' ? ev.c : 'black', pos);
+    } else if (ev.k === 'duck') {
+      const mom = makeDuck(false), babies = [];
+      for (let i = 0; i < Math.min(8, num(ev.n)); i++) babies.push(makeDuck(true));
+      this.releaseDucks(mom, babies, new THREE.Vector3(num(ev.x), 0, num(ev.z)));
+    } else if (ev.k === 'dye') {
+      const mp = this.magpies.find(x => x.id === ev.id && !x.mine);
+      if (mp && /^[a-z]{2,10}$/.test(ev.c || '')) this.dye(mp.m, ev.c);
+    }
   }
 
   // ── 마당 참새 (26.11.29) : 마당에 내려앉으면 울타리 안에서만 깡충깡충, 밤에도 그대로 ──
@@ -536,13 +684,15 @@ export class Wildlife {
     const fam = this.families[fi];
     this.families.splice(fi, 1);
     fam.ducks.forEach(d => this.group.remove(d.m));
+    if (fam.remote) { this.forget(fam.id); this.tell({ k: 'take', id: fam.id }); }
     return { mom: fam.ducks[0].m, babies: fam.ducks.slice(1).map(d => d.m) };
   }
   // 숲 연못에 오리 가족 풀어 주기
   releaseDucks(mom, babies, at) {
+    if (this.remote) { this.tell({ k: 'duck', n: Math.min(8, babies.length), x: Math.round(at.x * 10) / 10, z: Math.round(at.z * 10) / 10 }); return; }
     const ox = at.x - POND.x, oz = at.z - POND.z, od = Math.hypot(ox, oz) || 1, r = POND.r - 2;
     const sx = POND.x + ox / od * r, sz = POND.z + oz / od * r;
-    const fam = { ducks: [], state: 'swim', life: 0, maxLife: rand(600, 900), fleeCool: 3, target: null };
+    const fam = { id: this.newId(), ducks: [], state: 'swim', life: 0, maxLife: rand(600, 900), fleeCool: 3, target: null };
     [mom, ...babies].forEach((m, i) => {
       m.scale.setScalar(i ? 0.5 : 1); m.position.set(sx - ox / od * i * 0.5, WATER_Y, sz - oz / od * i * 0.5);
       this.group.add(m);
@@ -558,6 +708,7 @@ export class Wildlife {
   }
   takeEgg(e) {
     const n = e.userData.wildEgg; if (!n) return null;
+    if (n.remote) { n.group.remove(e); n.eggs = n.eggs.filter(x => x !== e); this.forget(n.id); this.tell({ k: 'take', id: n.id }); return { kind: 'magpie', color: n.color }; }
     n.group.remove(e); n.eggs = n.eggs.filter(x => x !== e);
     if (n.eggs.length === 0) n.layAt = this.t + rand(200, 320); // 다 가져가면 몇 분 뒤 또 낳음
     return { kind: 'magpie', color: n.color };
@@ -566,10 +717,11 @@ export class Wildlife {
     const yi = this.yardBirds.findIndex(s => s.m === m);
     if (yi >= 0) { this.group.remove(m); this.yardBirds.splice(yi, 1); if (this.ctx.onYardChange) this.ctx.onYardChange(this.yardBirds.length); return { kind: 'sparrow', color: 'brown', yard: true }; }
     const si = this.sparrows.findIndex(s => s.m === m);
-    if (si >= 0) { this.group.remove(m); this.sparrows.splice(si, 1); return { kind: 'sparrow', color: 'brown' }; }
+    if (si >= 0) { const sp = this.sparrows[si]; if (sp.remote) { this.forget(sp.id); this.tell({ k: 'take', id: sp.id }); } this.group.remove(m); this.sparrows.splice(si, 1); return { kind: 'sparrow', color: 'brown' }; }
     const mi = this.magpies.findIndex(x => x.m === m);
     if (mi >= 0) {
       const mp = this.magpies[mi];
+      if (mp.remote) { this.forget(mp.id); this.tell({ k: 'take', id: mp.id }); this.group.remove(m); this.magpies.splice(mi, 1); return { kind: 'magpie', color: mp.color }; }
       if (mp.partner) { mp.partner.partner = null; mp.partner.leader = false; }
       this.group.remove(m); this.magpies.splice(mi, 1);
       if (mp.mine) return { kind: 'magpie', color: mp.color, mine: mp.mine, name: mp.name };
@@ -581,15 +733,16 @@ export class Wildlife {
   addMagpie(color = 'black', at = null) {
     const m = makeMagpie(color); this.group.add(m);
     const trees = this.world.trees.filter(t => Math.hypot(t.x, t.z) < 75 && t.type !== 'pine');
-    const mp = { m, tree: pick(trees), state: 'perch', timer: 1, from: new THREE.Vector3(), to: new THREE.Vector3(), k: 0, dur: 1, partner: null, leader: false, paired: 0, color, ph: Math.random() * 6 };
+    const mp = { id: this.newId(), m, tree: pick(trees), state: 'perch', timer: 1, from: new THREE.Vector3(), to: new THREE.Vector3(), k: 0, dur: 1, partner: null, leader: false, paired: 0, color, ph: Math.random() * 6 };
     if (at) m.position.copy(at); else m.position.set(mp.tree.x + 60, 30, mp.tree.z);
     this.flyMagpie(mp, mp.tree);
     this.magpies.push(mp);
     return mp;
   }
   // 열매로 까치 색 바꾸기 (검정 부분만 열매 색, 흰 무늬는 그대로)
-  dye(m, color) {
+  dye(m, color, fromNet = false) {
     const mp = this.magpies.find(x => x.m === m); if (!mp) return false;
+    if (mp.remote && !fromNet) this.tell({ k: 'dye', id: mp.id, c: color });
     const nm = makeMagpie(color);
     nm.position.copy(m.position); nm.rotation.copy(m.rotation);
     this.group.remove(m); this.group.add(nm);
@@ -598,10 +751,11 @@ export class Wildlife {
     return true;
   }
   // 밖에서 내려놓은 새는 날아감
-  release(kind, color, pos) {
+  release(kind, color, pos, mine = false) {
+    if (this.remote && !mine) { this.tell({ k: 'rel', c: kind === 'sparrow' ? 'sparrow' : color, x: Math.round(pos.x * 10) / 10, y: Math.round(pos.y * 10) / 10, z: Math.round(pos.z * 10) / 10 }); return null; }
     if (kind === 'magpie') return this.addMagpie(color, pos);
     const m = makeSparrow(); this.group.add(m); m.position.copy(pos);
-    const s = { m, flock: ++this.flockId, state: 'fly', yaw: 0, vel: new THREE.Vector3(), life: 0, flyT: 0 };
+    const s = { id: this.newId(), m, flock: ++this.flockId, state: 'fly', yaw: 0, vel: new THREE.Vector3(), life: 0, flyT: 0 };
     this.sparrows.push(s); this.flyAway(s, pos.x - 1, pos.z - 1);
   }
 }

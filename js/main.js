@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+const G_SLOT = { v: 0 }; // 내 집 번호 (G보다 먼저 정해짐)
 import { HAIR_STYLES, HAIR_COLORS, EYE_COLORS, COLORS7, PALETTE, OUTFITS, HOUSE_STYLES, paletteHex, PETS, VEHICLES, FURNITURE, FURN_COLORS } from './data.js';
 import { load, save } from './save.js';
 import { Avatar } from './avatar.js';
@@ -28,10 +29,14 @@ import { Floaters, clamp, lerp, angleLerp, rand } from './utils.js';
 import { sfx, unlockAudio } from './audio.js';
 import { toon, outline, makeSkyDome, GFX, setGfx } from './look.js';
 import { $, toast, openPanel, closePanel, prompt, transition, el, hexCss } from './ui.js';
+import { packHome, parseHome, VisitPets, drawMap } from './social.js';
+import { unpackStyle } from './data.js';
+import { SLOTS } from './world.js';
 
 const S = load();
 migrateHouse(S); migrateHouse3(S); migrateVilla(S); // 넓은 집으로 이사, 화장실과 주방 없앰, 비닐하우스는 별장으로 (예전 가구 자리 옮김)
 if (S.room) setHouseSlot(S.room.slot); // 친구 방에서는 내 집이 방에서 맡은 자리에 있음
+G_SLOT.v = S.room ? S.room.slot : 0;
 const persist = () => {
   if (G.dn) S.clock = G.dn.serialize();
   if (G.pets) for (const p of G.pets) if (p.mode === 'home' && p.sub !== 'carried') p.data.at = [+p.pos.x.toFixed(2), +p.pos.z.toFixed(2)];
@@ -57,7 +62,7 @@ function resize() {
 addEventListener('resize', resize);
 
 const input = new Input(canvas);
-const G = { mode: 'customize', camYaw: Math.PI, camPitch: 0.42, houseYaw: 0, housePitch: 0.22, t: 0, deco: false, drag: null, pet: null, petWalking: false, built: false };
+const G = { mySlot: G_SLOT.v, mode: 'customize', camYaw: Math.PI, camPitch: 0.42, houseYaw: 0, housePitch: 0.22, t: 0, deco: false, drag: null, pet: null, petWalking: false, built: false };
 
 // ───────── 캐릭터 꾸미기 ─────────
 const draft = S.profile ? { ...S.profile } : { name: '', houseName: '', houseColor: 'sky', houseStyle: 'basic', hair: 'twin', hairColor: 'brown', eye: 'darkbrown', cloth: 'lilac', outfit: 'dress' };
@@ -151,6 +156,8 @@ function startGame() {
   G.dn.weather = G.weather;
   G.dn.onChange = phase => {
     persist();
+    if (S.room && G.net && amHost()) G.net.setWorld(G.dn.clock);
+    if (phase === 'day' && G.groupSleep) setTimeout(wakeUp, 300);
     if (phase === 'night') toast('밤이 되었어요 🌙 새와 오리는 집으로 갔어요. 침대에서 자요', 4000);
     else { toast('아침이 밝았어요 ☀️', 3000); sfx.morning(); }
   };
@@ -159,6 +166,8 @@ function startGame() {
     house: { anyOpen: () => G.house.anyOpen(), doorPos: new THREE.Vector3(HOUSE_POS.x, 0, HOUSE_POS.z), windowWorld },
     onBirdEnter: () => {}, // 26.11.29 창문으로는 새가 들어오지 않음
     onYardChange: n => { S.yardSparrows = n; persist(); },
+    others: () => forestFriends(),
+    sendEv: ev => { if (G.net) G.net.wildEvent(ev); },
   });
   G.avatar = new Avatar(S.profile);
   G.player = new Player(G.avatar);
@@ -236,8 +245,15 @@ function setMode(m) {
   $('btn-window').classList.toggle('hidden', !inHouse);
   $('btn-expand').classList.toggle('hidden', !inHouse);
   $('btn-menu').classList.toggle('hidden', !inHouse);
+  $('btn-map').classList.toggle('hidden', m !== 'forest');
   if (!inHouse) setDeco(false);
-  $('btn-ride').classList.toggle('disabled', inHouse);
+  $('btn-ride').classList.toggle('disabled', m !== 'forest');
+  // 친구 모습은 내가 보는 곳에 있는 친구만
+  if (G.friends) {
+    if (m === 'house') G.friends.setView(G.house.scene, 'h' + G.mySlot);
+    else if (m === 'visit' && G.visit) G.friends.setView(G.visit.house.scene, 'h' + G.visit.slot);
+    else G.friends.setView(G.forest, 'forest');
+  }
   refreshButtons();
 }
 
@@ -313,6 +329,17 @@ function sleep() {
   if (!G.dn.isNight) { const l = G.dn.label(); toast(`밤에만 잘 수 있어요 (${l.text})`); return; }
   if (G.carry) dropCarry();
   const bed = G.house.bedItem();
+  const others = G.friends ? G.friends.online() : [];
+  if (S.room && others.length) {
+    // 친구가 같이 접속해 있으면 모두 잠들 때까지 기다림
+    sfx.sleep();
+    G.sleeping = true; G.groupSleep = true;
+    G.player.pos.set(bed.position.x, 0, bed.position.z); G.player.yaw = bed.rotation.y;
+    G.avatar.pose = 'sleep';
+    const awake = others.filter(f => !(f.st && f.st.s === 1)).map(f => f.name);
+    toast(awake.length ? `💤 ${awake.join(', ')}(이)가 아직 안 자요. 모두 자면 아침이 와요` : '💤 모두 잠들었어요...', 4000);
+    return;
+  }
   sfx.sleep();
   G.sleeping = true;
   G.player.pos.set(bed.position.x, 0, bed.position.z);
@@ -328,6 +355,161 @@ function sleep() {
       persist();
     }, '쿨쿨... 💤', 1400);
   }, 1300);
+}
+
+function wakeUp() {
+  if (!G.sleeping) return;
+  const bed = G.house.bedItem();
+  transition(() => {
+    G.avatar.pose = 'stand';
+    const a = bed.rotation.y;
+    G.player.pos.set(bed.position.x + Math.cos(a) * 1.7, 0, bed.position.z - Math.sin(a) * 1.7 + 0.5);
+    G.sleeping = false; G.groupSleep = false;
+    persist();
+  }, G.dn.isNight ? '' : '☀️ 아침이에요!', 900);
+}
+
+// ───────── 친구와 함께 (26.11.29) ─────────
+const friendsOnline = () => (G.friends ? G.friends.online() : []);
+function forestFriends() { return friendsOnline().filter(f => f.st && f.st.m === 'forest').map(f => ({ x: +f.st.x || 0, y: +f.st.y || 0, z: +f.st.z || 0 })); }
+// 숲 동물을 움직이는 사람 : 접속한 사람 중 집 번호가 가장 작은 사람
+function amHost() { if (!S.room || !G.friends) return true; return friendsOnline().every(f => typeof f.slot !== 'number' || f.slot > S.room.slot); }
+const FAR = { pos: new THREE.Vector3(9999, 0, 9999), flying: false };
+G.homeT = 0; G.bellSeen = new Set(); G.bellOk = {};
+function netTick(dt) {
+  if (!S.room || !G.net || !G.net.live || !G.friends) { if (G.wild && G.wild.remote) G.wild.setRemote(false); return; }
+  const host = amHost(), others = friendsOnline();
+  const fresh = G.lastWildAt && performance.now() - G.lastWildAt < 4000;
+  G.wild.setRemote(!host && !!fresh);
+  if (host && others.length) {
+    if (G.mode !== 'forest') G.wild.update(dt, FAR); // 내가 집 안에 있어도 친구들 숲은 움직임
+    G.net.sendWild(G.wild.pack());
+    if (!G.worldInit && performance.now() - (G.netStart || 0) > 3000) { G.worldInit = true; G.net.setWorld(G.dn.clock); }
+    // 모두 잠들면 아침
+    if (G.dn.isNight && G.sleeping && others.every(f => f.st && f.st.s === 1)) G.dn.skipNight();
+  }
+  G.homeT -= dt;
+  if (G.homeT <= 0) { G.homeT = 4; G.net.sendHome(packHome(S)); G.friends.setVillas(G.net.homes); }
+}
+function onWorld(v) {
+  G.worldInit = true;
+  if (!v || (v.phase !== 'day' && v.phase !== 'night') || typeof v.start !== 'number') return;
+  const c = G.dn.clock;
+  if (c.phase === v.phase && Math.abs(c.start - v.start) < 3000) return;
+  const before = c.phase;
+  G.dn.clock = { phase: v.phase, start: v.start };
+  G.dn.catchUp(Date.now());
+  if (G.dn.clock.phase !== before) { G.dn.dawn = G.dn.clock.phase === 'day'; G.dn.onChange && G.dn.onChange(G.dn.clock.phase); }
+}
+function onBell(inbox) {
+  for (const [from, v] of Object.entries(inbox || {})) {
+    if (!v || v.st !== 'ring') continue;
+    const key = from + ':' + v.t;
+    if (G.bellSeen.has(key)) continue;
+    G.bellSeen.add(key);
+    sfx.happy();
+    const name = cleanChat(v.n || '친구').slice(0, 8);
+    openPanel('🔔 띵동!', body => {
+      const q = el('div', 'p-info'); q.style.cssText = 'font-size:19px;text-align:center;font-weight:bold';
+      q.textContent = `${name}(이)가 우리 집에 놀러 오고 싶대요`;
+      const row = el('div', 'center'); row.style.cssText += ';gap:10px;margin-top:10px';
+      const yes = el('button', 'p-btn green', '허락하기'), no = el('button', 'p-btn gray', '다음에');
+      yes.style.cssText = no.style.cssText = 'font-size:18px;padding:12px 24px';
+      yes.onclick = () => { G.net.answer(from, true); closePanel(); toast(`${name}(이)가 놀러 올 수 있어요 🏠`); };
+      no.onclick = () => { G.net.answer(from, false); closePanel(); };
+      row.append(yes, no); body.append(q, row);
+    });
+  }
+}
+async function ringBell(slot) {
+  const f = G.friends && G.friends.bySlot(slot);
+  if (!f) return;
+  if (G.carry) { toast('들고 있는 걸 내려놓고 놀러 가요'); return; }
+  if (G.player.riding) { toast('탈것에서 내려서 초인종을 눌러요'); return; }
+  sfx.door();
+  let cur = null;
+  try { cur = await G.net.getBell(f.uid); } catch { /* */ }
+  if ((cur && cur.st === 'ok' && Math.abs(Date.now() - cur.t) < 3600000) || (G.bellOk[f.uid] && Date.now() - G.bellOk[f.uid] < 3600000)) { visitFriend(f.uid); return; }
+  try { await G.net.ring(f.uid); } catch { toast('초인종을 누르지 못했어요. 다시 해 봐요'); return; }
+  toast(f.isOnline() ? `띵동! 🔔 ${f.name}(이)가 허락하면 들어갈 수 있어요` : `${f.name}(이)는 지금 없어요. 초인종 소식을 남겼어요 🔔`, 3500);
+  G.bellWait = f.uid;
+  G.net.watchBell(f.uid, v => {
+    if (!v || G.bellWait !== f.uid) return;
+    if (v.st === 'ok') {
+      G.bellOk[f.uid] = Date.now(); G.bellWait = null;
+      const h = G.world.friendHouses[slot];
+      if (G.mode === 'forest' && h && Math.hypot(G.player.pos.x - h.door.x, G.player.pos.z - h.door.z) < 5) { toast(`${f.name}(이)가 허락했어요! 🏠`); setTimeout(() => visitFriend(f.uid), 700); }
+      else toast(`${f.name}(이)가 허락했어요! 초인종을 다시 누르면 들어가요 🏠`, 3500);
+    } else if (v.st === 'no') { G.bellWait = null; toast(`${f.name}(이)가 지금은 안 된대요. 다음에 놀러 가요`, 3000); G.net.clearBell(f.uid, G.net.uid); }
+  });
+}
+// 친구 집에 놀러 가기 (보기만 : 친구 집 동물은 데려갈 수 없음)
+function visitFriend(uid) {
+  const f = G.friends.list.get(uid), m = G.net.members[uid];
+  const home = parseHome(G.net.homes && G.net.homes[uid]);
+  if (!f || !m || !home) { toast('친구 집 모습을 아직 못 받았어요. 친구가 게임을 켜면 들어갈 수 있어요', 3500); return; }
+  if (G.carry) { toast('들고 있는 걸 내려놓고 놀러 가요'); return; }
+  if (walkers().length) endWalk();
+  const hc = unpackStyle(m.look && m.look.houseColor, HOUSE_STYLES).color;
+  const prof = { houseColor: PALETTE.some(c => c.id === hc) ? hc : 'sky', houseName: cleanChat(m.house || '').slice(0, 10) || '친구 집' };
+  const wins = {}; for (const k of ['fl', 'fr', 'l', 'r', 'b', 'g', 'g2']) wins[k] = { open: false, cur: true };
+  const save2 = { furniture: home.furniture, expand: { green: home.green }, doors: home.doors, windows: wins, bowl: 1 };
+  const H = new House(prof, save2, { onSave() {}, toast });
+  const birds = new HomeBirds(H, { birds: home.birds }, { toast() {}, onSave() {}, inHouse: () => false, raining: () => G.weather.raining });
+  const pets = new VisitPets(H, home.pets);
+  sfx.door();
+  transition(() => {
+    G.forest.remove(G.player.root);
+    H.scene.add(G.player.root);
+    G.visit = { uid, slot: f.slot, house: H, birds, pets, name: prof.houseName };
+    G.player.pos.set(0, 0, ROOM.d / 2 - 1.3); G.player.yaw = Math.PI; G.player.vy = 0;
+    G.houseYaw = 0; G.housePitch = 0.22; G.houseCamReset = true;
+    setMode('visit');
+    setTimeout(() => toast(`${prof.houseName}에 놀러 왔어요! 🏠 친구 집 동물은 데려갈 수 없어요`, 3500), 400);
+  });
+}
+function leaveVisit() {
+  const v = G.visit; if (!v) return;
+  sfx.door();
+  const h = G.world.friendHouses[v.slot];
+  transition(() => {
+    v.house.scene.remove(G.player.root);
+    G.forest.add(G.player.root);
+    const d = h ? h.door : G.world.door;
+    G.player.pos.set(d.x, 0, d.z + 0.5); G.player.yaw = 0; G.player.vy = 0;
+    G.camYaw = 0.5; camTarget.set(G.player.pos.x, 1.3, G.player.pos.z);
+    G.visit = null;
+    setMode('forest');
+  });
+}
+// 지도
+function mapPanel() {
+  openPanel('🗺️ 지도', body => {
+    const cv = document.createElement('canvas'); cv.width = 520; cv.height = 520;
+    cv.style.cssText = 'width:min(320px,62vh);height:min(320px,62vh);display:block;margin:0 auto;border-radius:50%';
+    body.appendChild(cv);
+    body.appendChild(el('div', 'p-info', '분홍 점이 나, 초록 점이 친구예요. 🏠는 집 안에 있는 친구예요.'));
+    const draw = () => {
+      if (!cv.isConnected) return;
+      const houses = [{ slot: G.mySlot, name: S.profile.houseName, mine: true, villa: !!(S.expand && S.expand.green) }];
+      const friends = [];
+      if (G.net && G.friends) {
+        for (const [u, m] of Object.entries(G.net.members || {})) {
+          if (u === G.net.uid || !m || typeof m.slot !== 'number') continue;
+          houses.push({ slot: m.slot, name: cleanChat(m.house || '').slice(0, 10) || '친구 집', villa: !!(G.net.homes && G.net.homes[u] && G.net.homes[u].g) });
+        }
+        for (const f of friendsOnline()) {
+          if (!f.st) continue;
+          if (f.st.m === 'forest') friends.push({ x: +f.st.x || 0, z: +f.st.z || 0, name: f.name });
+          else { const sl = SLOTS[f.st.h] || SLOTS[f.slot] || SLOTS[0]; friends.push({ x: sl[0], z: sl[1], name: f.name, inHouse: true }); }
+        }
+      }
+      const me = G.mode === 'forest' ? { x: G.player.pos.x, z: G.player.pos.z, yaw: G.player.yaw } : { x: HOUSE_POS.x, z: HOUSE_POS.z };
+      drawMap(cv, { houses, friends, me });
+      setTimeout(draw, 500);
+    };
+    draw();
+  });
 }
 
 // 열매를 들고 까치를 톡 → 까치 색이 열매 색으로 (흰 무늬는 그대로)
@@ -533,6 +715,9 @@ onPress($('btn-context'), () => {
   if (c === 'enter') enterHouse();
   else if (c === 'enterVilla') enterHouse('villa');
   else if (c === 'exit') exitHouse();
+  else if (c === 'exitVisit') leaveVisit();
+  else if (c === 'wake') wakeUp();
+  else if (c && c.startsWith('bell:')) ringBell(+c.slice(5));
 });
 
 // 채팅 (4단계에서 친구 서버와 연결)
@@ -552,7 +737,13 @@ async function initNet() {
     onPos: pos => { if (G.friends) G.friends.setPos(pos); },
     onChat: msg => addChat(msg),
     onKicked: msg => backToSolo(msg),
+    onWorld: v => onWorld(v),
+    onWild: v => { G.lastWildAt = performance.now(); if (!amHost() && G.wild) { G.wild.setRemote(true); G.wild.applyRemote(v.s); } },
+    onWildEv: (k, v) => { if (!amHost()) return; if (typeof v.t === 'number' && Math.abs(Date.now() - v.t) < 60000) G.wild.onEvent(v); G.net.clearWildEvent(k); },
+    onBell: inbox => onBell(inbox),
+    onHomes: homes => { if (G.friends) G.friends.setVillas(homes); },
   });
+  G.netStart = performance.now();
   if (!G.net.enabled) return;
   const link = normCode(new URLSearchParams(location.search).get('room'));
   if (S.room) {
@@ -955,7 +1146,7 @@ function syncFreeBirds(at = null) {
   for (const [id, w] of want) {
     if (have.has(id)) continue;
     const from = at || (w.away ? windowWorld(w.awayKey || 'b') : new THREE.Vector3(G.world.door.x, 3, G.world.door.z + 1));
-    const mp = G.wild.release('magpie', w.color, from);
+    const mp = G.wild.release('magpie', w.color, from, true);
     mp.mine = id; mp.name = w.name || '';
     mp.label = makeLabel(w.name || '내 까치', '#ffffff', 'rgba(110,150,220,0.85)');
     mp.label.position.y = 0.75; mp.label.scale.multiplyScalar(0.55);
@@ -965,6 +1156,7 @@ function syncFreeBirds(at = null) {
 
 // 창문 (집 안에서)
 onPress($('btn-window'), () => windowPanel());
+onPress($('btn-map'), () => mapPanel());
 // 메뉴 (집 안) : 아기 까치 모두 안기, 이 방 까치 내보내기, 참새 모두 안기
 onPress($('btn-menu'), () => menuPanel());
 function carryMany(list, what) {
@@ -1126,6 +1318,12 @@ const near = (pos, d) => Math.hypot(G.player.pos.x - pos.x, G.player.pos.z - pos
 input.handlers.tap = (x, y) => {
   if (G.mode === 'customize' || !G.built) return;
   unlockAudio();
+  if (G.mode === 'visit') {
+    if (!G.visit) return;
+    const h = hit(x, y, [...G.visit.pets.roots(), ...G.visit.birds.tapTargets()]);
+    if (h) { sfx.tweet(0.06); toast('친구 집 동물은 데려갈 수 없어요. 눈으로만 귀여워해요 💕'); }
+    return;
+  }
   const scene = G.mode === 'house' ? G.house.scene : G.forest;
   const petRoots = G.pets.filter(p => p.scene === scene && p.sub !== 'carried').map(p => p.root);
   const targets = [...petRoots];
@@ -1359,8 +1557,28 @@ function frame() {
     // 집 문 앞
     const nearDoor = !p.riding && Math.hypot(p.pos.x - G.world.door.x, p.pos.z - G.world.door.z) < 3;
     const vd = G.world.villaDoor, nearVilla = vd && !p.riding && Math.hypot(p.pos.x - vd.x, p.pos.z - vd.z) < 3;
-    setContext(nearDoor ? 'enter' : nearVilla ? 'enterVilla' : null);
+    let bell = null;
+    if (!p.riding && G.friends) for (const [sl, h] of Object.entries(G.world.friendHouses)) if (Math.hypot(p.pos.x - h.door.x, p.pos.z - h.door.z) < 3) bell = 'bell:' + sl;
+    setContext(nearDoor ? 'enter' : nearVilla ? 'enterVilla' : bell);
     renderer.render(G.forest, camera);
+  } else if (G.mode === 'visit' && G.visit) {
+    // 친구 집 (보기만)
+    const H = G.visit.house;
+    G.houseYaw -= look.dx * 0.006;
+    G.housePitch = clamp(G.housePitch + look.dy * 0.004, 0.12, 1.25);
+    p.update(dt, mv, G.houseYaw, H.env);
+    H.update(dt, night, G.weather); G.visit.birds.update(dt); G.visit.pets.update(dt);
+    if (G.friends) G.friends.update(dt, night);
+    const goalT = new THREE.Vector3(p.pos.x - Math.sin(G.houseYaw) * 1.5, 1.35, p.pos.z - Math.cos(G.houseYaw) * 1.5);
+    if (G.houseCamReset) { camTarget.copy(goalT); G.houseCamReset = false; } else camTarget.lerp(goalT, 1 - Math.pow(0.0001, dt));
+    const pitch = G.housePitch; let dist = 5.6 + pitch * 4.5;
+    const dir = new THREE.Vector3(Math.sin(G.houseYaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(G.houseYaw) * Math.cos(pitch));
+    for (let k = 0; k < 12; k++) { const cx = camTarget.x + dir.x * dist, cz = camTarget.z + dir.z * dist, B = H.boundsAt(camTarget); if (cx > B.x0 && cx < B.x1 && cz > B.z0 && cz < B.z1 + 3) break; dist *= 0.85; }
+    camera.position.copy(camTarget).addScaledVector(dir, Math.max(dist, 1.6));
+    camera.lookAt(camTarget);
+    H.fadeWalls(camera.position, p.pos, dt);
+    setContext('exitVisit');
+    renderer.render(H.scene, camera);
   } else {
     // 집 안 시점 : 좌우로 끌면 돌아보고, 위아래로 끌면 높이 (위로 올리면 집 전체가 보임)
     G.houseYaw -= look.dx * 0.006;
@@ -1390,10 +1608,12 @@ function frame() {
     camera.lookAt(camTarget);
     G.house.fadeWalls(camera.position, p.pos, dt);
     // 밖으로는 🚪 나가기 버튼으로만 (26.11.29)
-    setContext('exit');
+    setContext(G.groupSleep ? 'wake' : 'exit');
+    if (G.friends) G.friends.update(dt, night);
     renderer.render(G.house.scene, camera);
   }
 
+  netTick(dt);
   if (G.net && S.room && G.friends) G.net.sendPos(packMe(G, walkers()));
   if (G.myBubbleT > 0 && (G.myBubbleT -= dt) <= 0) { G.player.root.remove(G.myBubble); G.myBubble = null; }
 
@@ -1469,7 +1689,8 @@ function setContext(c) {
   const b = $('btn-context');
   if (!c) { b.style.display = 'none'; return; }
   b.style.display = '';
-  b.textContent = c === 'enter' ? `🏠 ${S.profile.houseName} 들어가기` : c === 'enterVilla' ? '🌿 별장 들어가기' : '🚪 나가기';
+  const bf = c.startsWith('bell:') && G.friends ? G.friends.bySlot(+c.slice(5)) : null;
+  b.textContent = c === 'enter' ? `🏠 ${S.profile.houseName} 들어가기` : c === 'enterVilla' ? '🌿 별장 들어가기' : c === 'wake' ? '☀️ 일어나기' : bf ? `🔔 ${bf.name}네 초인종` : '🚪 나가기';
 }
 
 resize();
@@ -1480,4 +1701,4 @@ frame();
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 테스트용 핸들 (개발자 도구에서 사용)
-window.__T = { hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel };
+window.__T = { hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel, amHost, visitFriend, leaveVisit, ringBell, mapPanel, wakeUp };
