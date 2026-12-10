@@ -4,6 +4,7 @@ import { mesh, mat, blobShadow, makeLabel, emojiSprite, rand, angleLerp, clamp }
 import { PETS, homeFor } from './data.js';
 import { MEADOW, height, inMeadow } from './world.js';
 import { sfx } from './audio.js';
+import { CAR_SEATS } from './vehicles.js';
 
 const S = (r, w = 14, h = 10) => new THREE.SphereGeometry(r, w, h);
 const HOUR = 3600 * 1000;
@@ -331,7 +332,17 @@ export class Pet {
     this.sub = 'idle'; this.model.rotation.set(0, 0, 0); this.model.position.set(0, 0, 0);
     if (outside) this.startWalk(); else { this.mode = 'home'; this.data.walking = false; this.pos.y = 0; }
   }
-  get onGround() { return !['perch', 'fly', 'carried', 'climb', 'climbGo', 'inHome', 'sleep'].includes(this.sub); }
+  get onGround() { return !['perch', 'fly', 'carried', 'climb', 'climbGo', 'inHome', 'sleep', 'car'].includes(this.sub); }
+  // 26.12.10 자동차 뒷자리 : 산책 중인 동물 4마리까지 (앵무새가 어깨에 있으면 그대로). 자리가 있으면 true
+  sitInCar(player) {
+    const seat = this.mode === 'walk' && player.riding === 'car' && this.sub !== 'perch' && this.sub !== 'carried' ? CAR_SEATS[this.walkIdx || 0] : null;
+    if (!seat) { if (this.sub === 'car') { this.sub = 'follow'; this.pos.y = this.hgt(this.pos.x, this.pos.z); } return false; }
+    if (this.sub !== 'car') { this.sub = 'car'; this.climbing = 0; this.target = null; }
+    const pp = player.pos, s = Math.sin(player.yaw), c = Math.cos(player.yaw);
+    this.pos.set(pp.x + c * seat[0] + s * seat[2], pp.y + seat[1], pp.z - s * seat[0] + c * seat[2]);
+    this.yaw = player.yaw; this.speed = 0;
+    return true;
+  }
   homeItem(home) { const h = homeFor(this.def.id); return h ? home.findItem(h.id) : null; }
 
   update(dt, env, home) {
@@ -440,6 +451,7 @@ export class Pet {
       // 산책 중
       const pp = player.pos;
       const dPlayer = Math.hypot(pp.x - this.pos.x, pp.z - this.pos.z);
+      this.sitInCar(player);
       if (this.sub === 'perch') {
         const a = player.avatar.perchAnchor.getWorldPosition(new THREE.Vector3());
         this.pos.copy(a); this.pos.y += 0.02;

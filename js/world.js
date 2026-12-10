@@ -3,6 +3,7 @@ import { toon, outline, castAll, GFX, waterMat, TIME } from './look.js';
 import { mat, mesh, seeded, makeLabel, clamp } from './utils.js';
 import { COLORS7, paletteHex } from './data.js';
 import { seaHeight, seaCollide, SEA, isSea } from './seaside.js';
+import { roadDist, onRoad } from './road.js';
 
 export const WORLD_R = 112;
 export const VILLAGE = { x: 0, z: 0, r: 34 }; // 26.11.29 마을 넓힘 (24 → 34)
@@ -48,6 +49,7 @@ function forestH(x, z) {
   let flat = 1;
   for (const zn of ZONES) flat = Math.min(flat, smooth(zn.r, zn.r + 16, dZone(zn, x, z)));
   flat = Math.min(flat, smooth(2, 9, pathDist(x, z)));
+  flat = Math.min(flat, smooth(4.2, 13, roadDist(x, z))); // 26.12.10 도로 옆은 평평하게
   let h = (1.6 * Math.sin(x * 0.045 + 1) * Math.cos(z * 0.038) + 0.7 * Math.sin((x + z) * 0.07) + 0.9) * flat;
   const dp = dZone(POND, x, z);
   if (dp < POND.r + 2) h -= 1.5 * smooth(POND.r + 2, POND.r * 0.3, dp);
@@ -161,6 +163,7 @@ export class World {
     if (dZone(MEADOW, x, z) < MEADOW.r + 1 + extra) return false;
     if (dZone(POND, x, z) < POND.r + 5 + extra) return false;
     if (pathDist(x, z) < 3.6) return false;
+    if (roadDist(x, z) < 6.5 + extra) return false; // 26.12.10 도로와 인도에는 나무 없음
     return true;
   }
 
@@ -267,7 +270,7 @@ export class World {
       let x, z;
       if (n < N * 0.45) { const a = r() * 6.283, d = Math.sqrt(r()) * MEADOW.r; x = MEADOW.x + Math.cos(a) * d; z = MEADOW.z + Math.sin(a) * d; }
       else { const a = r() * 6.283, d = Math.sqrt(r()) * WORLD_R; x = Math.cos(a) * d; z = Math.sin(a) * d; }
-      if (dZone(POND, x, z) < POND.r + 1.5 || pathDist(x, z) < 1.8 || Math.hypot(x, z) < 11) continue;
+      if (dZone(POND, x, z) < POND.r + 1.5 || pathDist(x, z) < 1.8 || roadDist(x, z) < 4.6 || Math.hypot(x, z) < 11) continue;
       dummy.position.set(x, height(x, z), z);
       const s = 0.6 + r() * 0.7; dummy.scale.set(s * 1.1, s, s * 1.1); dummy.rotation.set(0, r() * 6, 0); dummy.updateMatrix();
       grass.setMatrixAt(n, dummy.matrix);
@@ -615,6 +618,9 @@ export class World {
     }
   }
   height(x, z) { return height(x, z); }
+  // 26.12.10 밖에서는 걷기가 조금 느림 (탈것마다 속도 차등), 자동차는 도로 위에서 더 빠름
+  get walkSpeed() { return 5.5; }
+  onRoad(x, z) { return onRoad(x, z); }
 
   // 올라탈 나무 (잎이 낮은 소나무는 빼고)
   nearestTree(x, z, maxD = 30) {

@@ -104,7 +104,7 @@ export class Cave {
     pos.x = bx; pos.z = bz;
   }
   height() { return 0; }
-  get env() { return { height: () => 0, collide: (p, r) => this.collide(p, r) }; }
+  get env() { return { height: () => 0, walkSpeed: 5.5, collide: (p, r) => this.collide(p, r) }; }
 
   // ───────── 모양 ─────────
   buildFloor(st) {

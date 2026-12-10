@@ -25,7 +25,7 @@ export class Player {
   get flying() { return this.riding === 'plane' && this.pos.y - this._ground > 0.6; }
 
   jump() {
-    if (this.riding === 'bike' || this.riding === 'plane') return;
+    if (this.riding === 'bike' || this.riding === 'plane' || this.riding === 'car') return;
     if (this.onGround) { this.vy = 8.6; this.onGround = false; this.jumps = 1; this.airBoost = 1; sfx.jump(); return true; }
     if (this.jumps === 1 && !this.riding) { this.vy = 11; this.jumps = 2; this.airBoost = 1.75; sfx.jump2(); return true; }
     return false;
@@ -62,7 +62,9 @@ export class Player {
     const rx = Math.cos(camYaw), rz = -Math.sin(camYaw);
     let dx = fx * mv.y + rx * mv.x, dz = fz * mv.y + rz * mv.x;
     const mag = mv.mag;
-    const maxSpd = this.vehicle ? this.vehicle.def.speed : WALK;
+    // 26.12.10 밖 걷기는 env.walkSpeed (집 안은 그대로), 자동차는 도로 위에서 roadSpeed
+    const vd = this.vehicle && this.vehicle.def;
+    const maxSpd = vd ? (vd.roadSpeed && env.onRoad && env.onRoad(this.pos.x, this.pos.z) ? vd.roadSpeed : vd.speed) : (env.walkSpeed || WALK);
     let spd = maxSpd * mag;
     if (!this.onGround && !this.riding) spd *= this.airBoost;
     this.speed += (spd - this.speed) * Math.min(1, dt * (this.vehicle ? 3 : 10));

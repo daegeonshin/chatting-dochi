@@ -394,7 +394,8 @@ export class SeaTown {
   // 26.12.10 따님 4차 2단계 : 서쪽 절벽의 바위 동굴 입구 (입구는 동쪽 갯벌을 바라봄)
   buildCaveMouth(st) {
     const r = this.r, cx = CAVE_MOUTH.x - 3.6, cz = CAVE_MOUTH.z;
-    const y0 = seaHeight(CAVE_MOUTH.x, cz);
+    const gh = (x, z) => worldHeight(this.wx(x), this.wz(z)); // 실제 그려진 땅 높이 (산고개 쪽은 낮춰져 있음)
+    const y0 = Math.min(gh(CAVE_MOUTH.x, cz), gh(cx, cz), gh(cx + 2.4, cz));
     const cols = [0x8f8a86, 0x7a7470, 0x9a948e];
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2, rr = i < 10 ? 2.6 + r() * 1.4 : 1.2 + r();
@@ -413,8 +414,8 @@ export class SeaTown {
     const deep = mesh(BOX(2.4, 2.7, 3.2), 0x120e18); deep.position.set(cx + 1.4, y0 + 1.35, cz); deep.userData.noOutline = true; st.add(deep);
     // 횃불 두 개
     for (const s of [-1, 1]) {
-      const pole = mesh(new THREE.CylinderGeometry(0.07, 0.09, 1.8, 6), 0x5a4030); this.put(st, pole, CAVE_MOUTH.x - 0.3, cz + s * 2.4, 0.9);
-      const fire = mesh(new THREE.SphereGeometry(0.22, 8, 6), 0xffb040, { emissive: 0xd06010 }); this.put(st, fire, CAVE_MOUTH.x - 0.3, cz + s * 2.4, 1.9);
+      const pole = mesh(new THREE.CylinderGeometry(0.07, 0.09, 1.8, 6), 0x5a4030); pole.position.set(CAVE_MOUTH.x - 0.3, gh(CAVE_MOUTH.x - 0.3, cz + s * 2.4) + 0.9, cz + s * 2.4); st.add(pole);
+      const fire = mesh(new THREE.SphereGeometry(0.22, 8, 6), 0xffb040, { emissive: 0xd06010 }); fire.position.set(CAVE_MOUTH.x - 0.3, gh(CAVE_MOUTH.x - 0.3, cz + s * 2.4) + 1.9, cz + s * 2.4); st.add(fire);
       this.circle(CAVE_MOUTH.x - 0.3, cz + s * 2.4, 0.2);
     }
     this.circle(cx, cz, 3.4);

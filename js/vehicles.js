@@ -45,11 +45,39 @@ export function makeVehicle(id) {
     window_.position.set(0, 1.35, 0.35); window_.scale.set(1, 0.7, 1.3); g.add(window_);
     for (const s of [-1, 1]) { const wl = mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.1, 10), 0x3a3a3a); wl.rotation.z = Math.PI / 2; wl.position.set(0.6 * s, 0.18, 0.4); g.add(wl); }
     g.userData.seatY = 0.75; g.userData.seatZ = -0.15;
+  } else if (id === 'car') {
+    // 26.12.10 따님 4차 3단계 : 뚜껑 없는 동글동글 자동차. 뒷자리에 산책 중인 동물 4마리까지 (CAR_SEATS)
+    const body = 0xff8a7a, trim = 0xffffff;
+    const base = mesh(new THREE.BoxGeometry(1.9, 0.5, 3.3), body); base.position.y = 0.6; g.add(base);
+    for (const z of [1.62, -1.62]) { const end = mesh(new THREE.CapsuleGeometry(0.25, 1.4, 4, 10), body); end.rotation.z = Math.PI / 2; end.position.set(0, 0.6, z); g.add(end); }
+    const hood = mesh(new THREE.BoxGeometry(1.8, 0.25, 0.9), body); hood.position.set(0, 0.95, 1.2); g.add(hood);
+    for (const s of [-1, 1]) { const side = mesh(new THREE.BoxGeometry(0.14, 0.38, 2.4), body); side.position.set(0.88 * s, 1.0, -0.35); g.add(side); }
+    const back = mesh(new THREE.BoxGeometry(1.9, 0.38, 0.14), body); back.position.set(0, 1.0, -1.6); g.add(back);
+    const stripe = mesh(new THREE.BoxGeometry(1.94, 0.08, 3.34), trim); stripe.position.y = 0.72; g.add(stripe);
+    const glass = mesh(new THREE.BoxGeometry(1.6, 0.5, 0.06), 0xbfe8ff, { transparent: true, opacity: 0.5 }); glass.position.set(0, 1.32, 0.72); glass.rotation.x = -0.25; g.add(glass);
+    const seat1 = mesh(new THREE.BoxGeometry(0.7, 0.25, 0.5), 0x8fd3ff); seat1.position.set(0, 0.95, 0.2); g.add(seat1);
+    const seatB = mesh(new THREE.BoxGeometry(0.7, 0.5, 0.12), 0x8fd3ff); seatB.position.set(0, 1.15, -0.05); g.add(seatB);
+    const bench = mesh(new THREE.BoxGeometry(1.6, 0.12, 1.3), 0xffe0a8); bench.position.set(0, 0.88, -0.85); g.add(bench);
+    const wheel = mesh(new THREE.TorusGeometry(0.2, 0.035, 6, 16), 0x3a3a3a); wheel.position.set(0, 1.3, 0.62); wheel.rotation.x = -0.6; g.add(wheel);
+    for (const s of [-1, 1]) {
+      const hl = mesh(new THREE.SphereGeometry(0.16, 10, 8), 0xfff6c0, { emissive: 0x8a7a30 }); hl.position.set(0.6 * s, 0.75, 1.86); g.add(hl);
+      const tl = mesh(new THREE.SphereGeometry(0.12, 8, 6), 0xff3a3a, { emissive: 0x6a1010 }); tl.position.set(0.6 * s, 0.75, -1.86); g.add(tl);
+      for (const z of [-1.05, 1.05]) {
+        const w = new THREE.Group(); w.position.set(0.92 * s, 0.38, z);
+        const tire = mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.3, 16), 0x3a3a3a); tire.rotation.z = Math.PI / 2; w.add(tire);
+        const hub = mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.32, 10), 0xffffff); hub.rotation.z = Math.PI / 2; w.add(hub);
+        g.add(w); g.userData.spin.push(w);
+      }
+    }
+    g.userData.seatY = 0.6; g.userData.seatZ = 0.2;
   }
   return g;
 }
+// 자동차 뒷자리 (자동차 기준 위치 : 옆 x, 높이 y, 앞뒤 z)
+export const CAR_SEATS = [[-0.42, 0.94, -0.55], [0.42, 0.94, -0.55], [-0.42, 0.94, -1.2], [0.42, 0.94, -1.2]];
 
 export function animateVehicle(v, id, speed, dt) {
   if (id === 'bike') v.userData.spin.forEach(w => w.rotation.x += speed * dt / 0.36);
+  if (id === 'car') v.userData.spin.forEach(w => w.rotation.x += speed * dt / 0.38);
   if (id === 'plane' && v.userData.prop) v.userData.prop.rotation.z += dt * (8 + speed * 2);
 }

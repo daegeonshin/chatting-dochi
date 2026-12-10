@@ -93,9 +93,11 @@ export const PETS = [
 ];
 
 export const VEHICLES = [
-  { id: 'bike', name: '자전거', emo: '🚲', speed: 13 },
-  { id: 'plane', name: '비행기', emo: '✈️', speed: 17 },
-  { id: 'skate', name: '스케이트보드', emo: '🛹', speed: 10.5 },
+  // 26.12.10 따님 : 탈것마다 속도 차등 (걷기 5.5 < 스케이트보드 < 자전거 < 자동차 < 비행기)
+  { id: 'skate', name: '스케이트보드', emo: '🛹', speed: 9 },
+  { id: 'bike', name: '자전거', emo: '🚲', speed: 12 },
+  { id: 'car', name: '자동차', emo: '🚗', speed: 15, roadSpeed: 20, seats: 4 },
+  { id: 'plane', name: '비행기', emo: '✈️', speed: 26 },
 ];
 
 // 집 꾸미기 가구

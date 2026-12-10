@@ -25,6 +25,7 @@ import { BerryTrees, makeBerryMesh, BERRY_NAMES } from './berries.js';
 import { Dandelions, makeDandelionMesh } from './dandelions.js';
 import { SeaTown, SEA, isSea } from './seaside.js';
 import { Cave, ORES, CAVE_START, CAVE_ROOF } from './cave.js';
+import { Road, ROAD_START } from './road.js';
 import { Baseball, MINI_GAMES } from './minigames.js';
 import { SAPLING_WATER, MAGPIE_COLORS } from './data.js';
 import { Wildlife } from './wildlife.js';
@@ -159,6 +160,9 @@ function startGame() {
   G.place = 'forest';
   // 26.12.10 따님 4차 2단계 : 바닷가 서쪽 절벽 동굴 (들어가면 따로 있는 공간)
   G.cave = new Cave(S);
+  // 26.12.10 따님 4차 3단계 : 숲 마을과 바닷가 마을 사이 도로 (인도, 가로등)
+  G.road = new Road(G.forest, height);
+  const rs = makeLabel('🚗 바닷가 마을 가는 길 ➡️', '#ffffff', 'rgba(70,90,130,0.9)'); rs.position.set(ROAD_START.x + 2, height(ROAD_START.x, ROAD_START.z) + 3.4, ROAD_START.z - 4); rs.scale.multiplyScalar(1.5); G.forest.add(rs);
   const sign = makeLabel('🏖️ 바닷가 마을 ➡️ (산고개 너머)', '#2a6ab0', 'rgba(255,255,255,0.92)');
   sign.position.set(100, height(100, -14) + 3, -14); sign.scale.multiplyScalar(1.8);
   G.world.group.add(sign);
@@ -1364,6 +1368,7 @@ onPress($('btn-ride'), () => {
         closePanel(); sfx.click();
         G.player.mount(v.id);
         if (v.id === 'plane') { sfx.plane(); toast('⬆️ 버튼으로 하늘로 올라가요!'); }
+        if (v.id === 'car') { const n = Math.min(4, walkers().filter(w => w.sub !== 'perch').length); toast(n ? `🚗 부릉부릉! 동물 ${n}마리가 뒷자리에 탔어요. 도로에서는 더 빨라요` : '🚗 부릉부릉! 도로에서는 더 빨라요', 3500); }
         refreshButtons();
       };
       grid.appendChild(card);
@@ -1704,9 +1709,11 @@ function frame() {
     G.camYaw -= look.dx * 0.006;
     G.camPitch = clamp(G.camPitch + look.dy * 0.004, 0.05, 1.2);
     p.update(dt, mv, G.camYaw, G.world);
+    if (p.riding === 'car') walkers().forEach(w => w.sitInCar(p)); // 차가 움직인 뒤 뒷자리에 딱 붙게
     pushFromAnimals(G.forest, G.wild.groundCircles());
     updatePlace(p.pos.x);
     G.world.update(dt, G.t, night);
+    G.road.update(night);
     if (G.place === 'sea') {
       G.world.fireflies.visible = false;
       G.sea.update(dt, G.t, night);
@@ -1721,7 +1728,7 @@ function frame() {
     G.floatF.update(dt);
 
     // 카메라 (뒤에서 따라감)
-    const dist = p.riding === 'plane' ? 12 : p.riding ? 8.5 : 7.5;
+    const dist = p.riding === 'plane' ? 12 : p.riding === 'car' ? 9.5 : p.riding ? 8.5 : 7.5;
     camTarget.lerp(new THREE.Vector3(p.pos.x, p.pos.y + 1.3, p.pos.z), 1 - Math.pow(0.0001, dt));
     const cy = Math.sin(G.camPitch) * dist, ch = Math.cos(G.camPitch) * dist;
     const cx = camTarget.x + Math.sin(G.camYaw) * ch, cz = camTarget.z + Math.cos(G.camYaw) * ch;
