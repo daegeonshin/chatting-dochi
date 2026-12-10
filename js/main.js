@@ -24,6 +24,7 @@ import { uid } from './save.js';
 import { BerryTrees, makeBerryMesh, BERRY_NAMES } from './berries.js';
 import { Dandelions, makeDandelionMesh } from './dandelions.js';
 import { SeaTown, SEA, isSea } from './seaside.js';
+import { Cave, ORES, CAVE_START, CAVE_ROOF } from './cave.js';
 import { Baseball, MINI_GAMES } from './minigames.js';
 import { SAPLING_WATER, MAGPIE_COLORS } from './data.js';
 import { Wildlife } from './wildlife.js';
@@ -156,6 +157,8 @@ function startGame() {
   // 26.11.29 E : 숲 동쪽 산고개 너머 바닷가 마을 (걸어서, 비행기로 넘어감)
   G.sea = new SeaTown(G.forest, S);
   G.place = 'forest';
+  // 26.12.10 따님 4차 2단계 : 바닷가 서쪽 절벽 동굴 (들어가면 따로 있는 공간)
+  G.cave = new Cave(S);
   const sign = makeLabel('🏖️ 바닷가 마을 ➡️ (산고개 너머)', '#2a6ab0', 'rgba(255,255,255,0.92)');
   sign.position.set(100, height(100, -14) + 3, -14); sign.scale.multiplyScalar(1.8);
   G.world.group.add(sign);
@@ -209,6 +212,7 @@ function startGame() {
   G.world.setYard(!!S.expand.yard);
   G.wild.syncYard(S.yardSparrows || 0, S.expand.yard ? G.world.yardRect : null);
   setInterval(syncFreeBirds, 1000);
+  setInterval(trimOutsideMagpies, 2000);
   setInterval(yardTick, 3000);
   buildCatalog();
   setMode('forest');
@@ -241,7 +245,7 @@ function applyProfile() {
 }
 
 function petCtx() {
-  return { world: G.world, player: G.player, get floaters() { return G.mode === 'house' ? G.floatH : G.floatF; }, onSave: persist, toast, isNight: () => G.dn.isNight, yardRect: () => G.world.yard ? G.world.yardRect : null };
+  return { world: G.world, player: G.player, get floaters() { return G.mode === 'house' ? G.floatH : G.mode === 'cave' ? G.cave.floaters : G.floatF; }, onSave: persist, toast, isNight: () => G.dn.isNight, yardRect: () => G.world.yard ? G.world.yardRect : null };
 }
 function createPet(d) {
   const pet = new Pet(d, petCtx());
@@ -269,6 +273,7 @@ function setMode(m) {
   if (G.friends) {
     if (m === 'house') G.friends.setView(G.house.scene, 'h' + G.mySlot);
     else if (m === 'visit' && G.visit) G.friends.setView(G.visit.house.scene, 'h' + G.visit.slot);
+    else if (m === 'cave') G.friends.setView(G.cave.scene, 'cave'); // 동굴 안에서는 친구가 보이지 않음
     else G.friends.setView(G.forest, 'forest');
   }
   refreshButtons();
@@ -316,9 +321,50 @@ function exitHouse(withPet = null) {
     if (withPet) startWalk(withPet);
   });
 }
+// 26.12.10 동굴 들어가기와 나가기 (산책 중인 펫, 들고 있는 것도 같이)
+function enterCave() {
+  if (G.player.riding) { toast('탈것에서 내려서 들어가요'); return; }
+  sfx.door();
+  transition(() => {
+    G.forest.remove(G.player.root);
+    G.cave.scene.add(G.player.root);
+    G.player.pos.set(CAVE_START.x, 0, CAVE_START.z); G.player.yaw = Math.PI; G.player.vy = 0;
+    G.camYaw = 0; G.camPitch = 0.32;
+    camTarget.set(G.player.pos.x, 1.3, G.player.pos.z);
+    walkers().forEach((pet, i) => {
+      if (pet.sub !== 'perch') pet.sub = 'follow';
+      pet.climbing = 0; pet.ground = () => 0; pet.setScene(G.cave.scene);
+      pet.pos.set(CAVE_START.x + (i % 2 ? -0.7 : 0.7), 0, CAVE_START.z + 1 + Math.floor(i / 2) * 0.8); G.cave.collide(pet.pos, 0.3);
+    });
+    moveCarryTo(G.cave.scene);
+    setMode('cave');
+    if (!S.caveSeen) { S.caveSeen = true; persist(); setTimeout(() => toast('🕳️ 바위 동굴이에요! 반짝이는 돌을 톡톡톡 눌러 광석을 캐요. 동굴에서는 밧줄 길로만 다녀요', 5000), 400); }
+    else toast('🕳️ 바위 동굴에 들어왔어요 ⛏️', 2500);
+  });
+}
+function exitCave() {
+  sfx.door();
+  const d = G.sea.caveDoor;
+  transition(() => {
+    G.cave.scene.remove(G.player.root);
+    G.forest.add(G.player.root);
+    G.player.pos.set(d.x + 1.2, 0, d.z); G.player.pos.y = height(G.player.pos.x, G.player.pos.z);
+    G.player.yaw = Math.PI / 2; G.player.vy = 0;
+    G.camYaw = -Math.PI / 2;
+    camTarget.set(G.player.pos.x, G.player.pos.y + 1.3, G.player.pos.z);
+    walkers().forEach((pet, i) => {
+      pet.ground = null; pet.setScene(G.forest);
+      pet.pos.set(d.x + 0.2, 0, d.z + (i % 2 ? -1 : 1) * (0.8 + Math.floor(i / 2) * 0.6)); pet.pos.y = height(pet.pos.x, pet.pos.z);
+    });
+    moveCarryTo(G.forest);
+    setMode('forest');
+    updatePlace(G.player.pos.x);
+  });
+}
 function startWalk(pet, quiet = false) {
   if (!pet) return;
   if (G.mode === 'house' && !quiet) { exitHouse(pet); return; }
+  if (G.mode === 'cave' && !quiet) { toast('동굴 밖에서 산책을 시작해요'); return; }
   if (G.carry && G.carry.pet === pet) { G.carry = null; G.avatar.holding = false; }
   pet.setScene(G.forest);
   const p = G.player;
@@ -591,7 +637,7 @@ function updateCarry() {
     c.babies.forEach((m, i) => {
       const dx = lead.x - m.position.x, dz = lead.z - m.position.z, d = Math.hypot(dx, dz), gap = i ? 0.45 : 0.9;
       if (d > gap) { const k = (d - gap) / d; m.position.x += dx * k * 0.25; m.position.z += dz * k * 0.25; m.rotation.y = Math.atan2(dx, dz); }
-      if (G.mode === 'house') { G.house.collide(m.position, 0.15); m.position.y = 0; } else m.position.y = height(m.position.x, m.position.z);
+      if (G.mode === 'house') { G.house.collide(m.position, 0.15); m.position.y = 0; } else if (G.mode === 'cave') { G.cave.collide(m.position, 0.15); m.position.y = 0; } else m.position.y = height(m.position.x, m.position.z);
       m.userData.legs.forEach((L, j) => L.rotation.x = d > gap + 0.05 ? Math.sin(G.t * 14 + j * Math.PI + i) * 0.7 : 0);
       lead = m.position;
     });
@@ -600,12 +646,14 @@ function updateCarry() {
 function frontSpot() {
   const p = G.player;
   const v = new THREE.Vector3(p.pos.x + Math.sin(p.yaw) * 0.9, 0, p.pos.z + Math.cos(p.yaw) * 0.9);
-  if (G.mode === 'house') G.house.collide(v, 0.3); else v.y = height(v.x, v.z);
+  if (G.mode === 'house') G.house.collide(v, 0.3); else if (G.mode === 'cave') { G.cave.collide(v, 0.3); v.y = 0; } else v.y = height(v.x, v.z);
   return v;
 }
 function dropCarry() {
   const c = G.carry; if (!c) return;
   const inHouse = G.mode === 'house';
+  // 26.12.10 동굴 안에서는 펫만 내려놓음 (새, 알, 오리는 동굴 밖에서)
+  if (G.mode === 'cave' && !['pet', 'dandelion', 'berry'].includes(c.kind)) { toast('동굴 밖에 나가서 내려놓아요 ☀️'); return; }
   if (c.kind === 'egg') {
     if (!inHouse) {
       // 26.11.29 B : 밖에 둔 알은 사라짐 (한 번 더 눌러야 내려놓음)
@@ -667,7 +715,7 @@ function dropCarry() {
       const v = G.birds.buildView(b); v.root.position.copy(at);
       if (c.data.mine) toast(`${c.data.name || '까치'}(이)가 집으로 돌아왔어요 🏠`, 3000);
       else if (c.data.kind === 'magpie') toast('까치가 우리 집 식구가 되었어요! 꾹 눌러 이름을 지어 줘요', 3500);
-    } else if (c.data.mine) { S.freeBirds.push({ uid: c.data.mine, color: c.data.color, name: c.data.name || '' }); syncFreeBirds(carryPos()); persist(); }
+    } else if (c.data.mine) { S.freeBirds.push({ uid: c.data.mine, color: c.data.color, name: c.data.name || '', outAt: Date.now() }); syncFreeBirds(carryPos()); persist(); }
     else G.wild.release(c.data.kind, c.data.color, carryPos());
   } else if (c.kind === 'home') {
     if (!inHouse) {
@@ -677,7 +725,7 @@ function dropCarry() {
       if (c.obj.parent) c.obj.parent.remove(c.obj);
       G.birds.remove(b);
       if (b.kind === 'magpie' && !b.guest) {
-        S.freeBirds.push({ uid: b.uid, color: b.color, name: b.name || '' });
+        S.freeBirds.push({ uid: b.uid, color: b.color, name: b.name || '', outAt: Date.now() });
         syncFreeBirds(carryPos());
         toast(`${b.name || '까치'}(을)를 숲에 놓아주었어요 🌳 숲에서 만날 수 있어요`, 3500);
       } else { G.wild.release('sparrow', 'brown', carryPos()); toast('참새가 숲으로 날아갔어요 🐦'); }
@@ -747,6 +795,8 @@ onPress($('btn-context'), () => {
   else if (c === 'enterVilla') enterHouse('villa');
   else if (c === 'exit') exitHouse();
   else if (c === 'exitVisit') leaveVisit();
+  else if (c === 'enterCave') enterCave();
+  else if (c === 'exitCave') exitCave();
   else if (c === 'wake') wakeUp();
 
   else if (c && c.startsWith('bell:')) ringBell(+c.slice(5));
@@ -1186,6 +1236,33 @@ function syncFreeBirds(at = null) {
   }
 }
 
+// 26.12.6 따님 : 밖 까치는 가장 최근에 나온 15마리만. 오래된 까치부터 날아가서 영영 사라짐 (이름표 까치도, 집 안 까치는 빼고)
+// 나온 시각 : 숲 까치 bornAt, 내보낸 까치 outAt, 창문으로 나간 까치 awayAt. 예전에 나가 시각이 없는 까치는 가장 오래된 것으로 봄
+const OUT_MAGPIES = 15;
+function trimOutsideMagpies() {
+  if (!G.wild) return;
+  const all = G.wild.magpies;
+  const over = all.length - OUT_MAGPIES;
+  if (over <= 0) return;
+  const outAt = mp => {
+    if (!mp.mine) return mp.bornAt || 0;
+    const f = S.freeBirds.find(x => x.uid === mp.mine) || S.birds.find(b => b.uid === mp.mine);
+    return f ? (f.outAt || f.awayAt || 0) : 0;
+  };
+  const old = all.slice().sort((a, b) => outAt(a) - outAt(b)).slice(0, over);
+  let gone = 0;
+  for (const mp of old) {
+    if (!G.wild.dropMagpie(mp)) continue; // 친구 폰이 움직이는 숲 까치는 그 폰이 줄임
+    if (mp.mine) {
+      S.freeBirds = S.freeBirds.filter(f => f.uid !== mp.mine);
+      const aw = S.birds.find(b => b.uid === mp.mine && b.away);
+      if (aw) G.birds.remove(aw);
+    }
+    gone++;
+  }
+  if (gone) persist();
+}
+
 // 창문 (집 안에서)
 onPress($('btn-window'), () => windowPanel());
 onPress($('btn-map'), () => mapPanel());
@@ -1197,6 +1274,31 @@ function carryMany(list, what) {
   list.forEach(v => G.birds.take(v));
   closePanel();
   toast(`${what} ${list.length}마리를 안았어요 🤗`);
+}
+// 26.12.6 따님 : 그 색 까치 모두 안기 (밖에 있는 그 색 까치 + 집 안의 그 색 까치, 아기 포함, 알 제외)
+function carryColor(color) {
+  const nm = `${MAGPIE_COLORS[color].name}색 까치`;
+  if (G.carry) { toast('먼저 들고 있는 걸 내려놓아요'); return; }
+  const list = G.birds.viewsOf(b => b.kind === 'magpie' && b.color === color && b.stage !== 'egg');
+  let outN = 0;
+  for (const mp of (G.wild ? G.wild.magpies.slice() : [])) {
+    if (mp.color !== color) continue;
+    const d = G.wild.takeBird(mp.m); if (!d) continue;
+    let name = d.name || '';
+    if (d.mine) {
+      S.freeBirds = S.freeBirds.filter(f => f.uid !== d.mine);
+      const aw = S.birds.find(b => b.uid === d.mine);
+      if (aw) { name = aw.name || name; G.birds.remove(aw); }
+    }
+    const b = G.birds.addBird('magpie', color, { name });
+    const v = G.birds.buildView(b); v.root.position.copy(G.player.pos);
+    list.push(v); outN++;
+  }
+  if (!list.length) { toast(`${nm}(이)가 밖에도 집에도 없어요`); return; }
+  if (!pickUp({ kind: 'homes', obj: list[0].root, views: list })) return;
+  list.forEach(v => G.birds.take(v));
+  closePanel(); persist();
+  toast(outN ? `${nm} ${list.length}마리를 안았어요 🤗 (밖에서 ${outN}마리 날아왔어요)` : `${nm} ${list.length}마리를 안았어요 🤗`, 3200);
 }
 function menuPanel() {
   const room = G.house.roomOf(G.player.pos);
@@ -1218,8 +1320,9 @@ function menuPanel() {
       row.append(yes, no); body.append(q, row);
     });
     btn('🐦 참새 모두 안기', () => carryMany(G.birds.viewsOf(b => b.kind === 'sparrow'), '참새'));
+    for (const [c, e] of [['teal', '🩵'], ['mint', '💚'], ['beige', '🤎']]) btn(`${e} ${MAGPIE_COLORS[c].name}색 까치 안기`, () => carryColor(c));
     body.appendChild(col);
-    body.appendChild(el('div', 'p-info', '알과 아기 까치는 내보내지 않아요. 안은 새는 ⬇️ 내려놓기로 놓아 줘요.'));
+    body.appendChild(el('div', 'p-info', '알과 아기 까치는 내보내지 않아요. 색깔 까치 안기는 밖에 있는 그 색 까치와 집 안의 그 색 까치(아기도)를 모두 안아요. 안은 새는 ⬇️ 내려놓기로 놓아 줘요.'));
   });
 }
 const WIN_NAMES = { fl: '거실 왼쪽 창문', fr: '거실 오른쪽 창문', l: '작은방 창문', r: '작은방 2 옆 창문', b: '작은방 2 뒤 창문', g2: '별장 꽃방 창문', g: '별장 새 방 창문' };
@@ -1347,6 +1450,18 @@ const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
 let lastTap = { o: null, t: 0, x: 0, y: 0 };
 const near = (pos, d) => Math.hypot(G.player.pos.x - pos.x, G.player.pos.z - pos.z) < d;
+// 26.12.10 동굴 광석 캐기 : 톡톡톡 세 번
+function mineOre(o) {
+  if (!near(o.position, 3.4)) { toast('반짝이는 돌에 가까이 가요 ⛏️'); return; }
+  const r = G.cave.hitOre(o); if (!r) return;
+  G.player.yaw = Math.atan2(o.position.x - G.player.pos.x, o.position.z - G.player.pos.z);
+  sfx.bat();
+  if (!r.done) { if (r.left === 2) toast('⛏️ 톡! 두 번 더'); return; }
+  const k = ORES[r.kind];
+  sfx.happy();
+  toast(`${k.emo} ${k.name}(을)를 캤어요! (모두 ${r.count}개)`, 3000);
+  persist();
+}
 input.handlers.tap = (x, y) => {
   if (G.mode === 'customize' || !G.built) return;
   unlockAudio();
@@ -1356,7 +1471,7 @@ input.handlers.tap = (x, y) => {
     if (h) { sfx.tweet(0.06); toast('친구 집 동물은 데려갈 수 없어요. 눈으로만 귀여워해요 💕'); }
     return;
   }
-  const scene = G.mode === 'house' ? G.house.scene : G.forest;
+  const scene = G.mode === 'house' ? G.house.scene : G.mode === 'cave' ? G.cave.scene : G.forest;
   const petRoots = G.pets.filter(p => p.scene === scene && p.sub !== 'carried').map(p => p.root);
   const targets = [...petRoots];
   let birdRoots = [], wildRoots = [], seaRoots = [];
@@ -1371,7 +1486,8 @@ input.handlers.tap = (x, y) => {
       targets.push(...G.house.items.filter(i => i.userData.kind === 'nest')); // 둥지 : 알 놓기, 톡톡 하면 알 들기
     }
     if (G.deco) targets.push(...G.house.items);
-  } else if (G.place === 'sea') { seaRoots = G.sea.tapTargets(); targets.push(...seaRoots); }
+  } else if (G.mode === 'cave') targets.push(...G.cave.tapTargets());
+  else if (G.place === 'sea') { seaRoots = G.sea.tapTargets(); targets.push(...seaRoots); }
   else { wildRoots = [...G.wild.tapTargets(), ...G.berries.tapTargets(), ...G.dand.tapTargets()]; targets.push(...wildRoots); }
   if (G.mode === 'house' && !G.deco) targets.push(...G.house.items.filter(i => i.userData.kind === 'sapling'));
   const now = performance.now();
@@ -1384,6 +1500,7 @@ input.handlers.tap = (x, y) => {
     o = ownerOf(h.object, targets);
   }
   lastTap = { o: dbl ? null : o, t: now, x, y };
+  if (o && o.userData.ore) { mineOre(o); return; }
 
   const pet = G.pets.find(p => p.root === o);
   if (pet) {
@@ -1513,7 +1630,7 @@ input.handlers.tap = (x, y) => {
 };
 input.handlers.longpress = (x, y) => {
   if (G.mode === 'customize' || !G.built) return;
-  const scene = G.mode === 'house' ? G.house.scene : G.forest;
+  const scene = G.mode === 'house' ? G.house.scene : G.mode === 'cave' ? G.cave.scene : G.forest;
   const roots = G.pets.filter(p => p.scene === scene).map(p => p.root);
   const birdRoots = G.mode === 'house' ? G.birds.tapTargets() : [];
   const winRoots = G.mode === 'house' ? Object.values(G.house.wins).map(w => w.group) : [];
@@ -1641,8 +1758,25 @@ function frame() {
     const vd = G.world.villaDoor, nearVilla = vd && !p.riding && Math.hypot(p.pos.x - vd.x, p.pos.z - vd.z) < 3;
     let bell = null;
     if (!p.riding && G.friends) for (const [sl, h] of Object.entries(G.world.friendHouses)) if (Math.hypot(p.pos.x - h.door.x, p.pos.z - h.door.z) < 3) bell = 'bell:' + sl;
-    setContext(nearDoor ? 'enter' : nearVilla ? 'enterVilla' : bell);
+    const cd = G.place === 'sea' && G.sea.caveDoor, nearCave = cd && !p.riding && Math.hypot(p.pos.x - cd.x, p.pos.z - cd.z) < 3;
+    setContext(nearDoor ? 'enter' : nearVilla ? 'enterVilla' : nearCave ? 'enterCave' : bell);
     renderer.render(G.forest, camera);
+  } else if (G.mode === 'cave') {
+    // 26.12.10 동굴 : 숲처럼 뒤에서 따라가는 카메라, 천장과 바위벽 속으로는 안 들어감
+    G.camYaw -= look.dx * 0.006;
+    G.camPitch = clamp(G.camPitch + look.dy * 0.004, 0.05, 0.85);
+    p.update(dt, mv, G.camYaw, G.cave.env);
+    pushFromAnimals(G.cave.scene);
+    G.cave.update(dt, G.t);
+    updateCarry();
+    camTarget.lerp(new THREE.Vector3(p.pos.x, p.pos.y + 1.3, p.pos.z), 1 - Math.pow(0.0001, dt));
+    let dist = 6.5;
+    for (let k = 0; k < 10; k++) { const ch = Math.cos(G.camPitch) * dist; if (G.cave.camOk(camTarget.x + Math.sin(G.camYaw) * ch, camTarget.z + Math.cos(G.camYaw) * ch)) break; dist *= 0.85; }
+    const ch = Math.cos(G.camPitch) * dist;
+    camera.position.set(camTarget.x + Math.sin(G.camYaw) * ch, Math.min(camTarget.y + Math.sin(G.camPitch) * dist, CAVE_ROOF - 0.5), camTarget.z + Math.cos(G.camYaw) * ch);
+    camera.lookAt(camTarget);
+    setContext('exitCave');
+    renderer.render(G.cave.scene, camera);
   } else if (G.mode === 'visit' && G.visit) {
     // 친구 집 (보기만)
     const H = G.visit.house;
@@ -1712,7 +1846,12 @@ function frame() {
 
 // 모든 펫 움직이기 (집에 있는 펫은 내가 밖에 있어도 움직임)
 function updatePets(dt) {
-  for (const pt of G.pets) pt.update(dt, pt.mode === 'walk' || pt.mode === 'yard' ? G.world : G.house.env, G.house);
+  const inCave = G.mode === 'cave';
+  for (const pt of G.pets) {
+    const cv = inCave && pt.mode === 'walk';
+    pt.ground = cv ? () => 0 : null;
+    pt.update(dt, cv ? G.cave.env : pt.mode === 'walk' || pt.mode === 'yard' ? G.world : G.house.env, G.house);
+  }
   // 펫끼리 겹치지 않게
   for (let i = 0; i < G.pets.length; i++) for (let j = i + 1; j < G.pets.length; j++) {
     const a = G.pets[i], b = G.pets[j];
@@ -1785,7 +1924,7 @@ function setContext(c) {
   if (!c) { b.style.display = 'none'; return; }
   b.style.display = '';
   const bf = c.startsWith('bell:') && G.friends ? G.friends.bySlot(+c.slice(5)) : null;
-  b.textContent = c === 'enter' ? `🏠 ${S.profile.houseName} 들어가기` : c === 'enterVilla' ? '🌿 별장 들어가기' : c === 'wake' ? '☀️ 일어나기' :  bf ? `🔔 ${bf.name}네 초인종` : '🚪 나가기';
+  b.textContent = c === 'enter' ? `🏠 ${S.profile.houseName} 들어가기` : c === 'enterVilla' ? '🌿 별장 들어가기' : c === 'enterCave' ? '🕳️ 동굴 들어가기' : c === 'exitCave' ? '☀️ 동굴 나가기' : c === 'wake' ? '☀️ 일어나기' :  bf ? `🔔 ${bf.name}네 초인종` : '🚪 나가기';
 }
 
 resize();
@@ -1796,4 +1935,4 @@ frame();
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 테스트용 핸들 (개발자 도구에서 사용)
-window.__T = { renderer, updatePlace, hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel, amHost, visitFriend, leaveVisit, ringBell, mapPanel, wakeUp };
+window.__T = { enterCave, exitCave, mineOre, renderer, updatePlace, hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel, amHost, visitFriend, leaveVisit, ringBell, mapPanel, wakeUp };

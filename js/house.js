@@ -193,6 +193,17 @@ export function makeFurniture(id, color = 0xffb3c8, data = {}) {
     case 'cushion':
       sph(0.45, color, 0, 0.13, 0).scale.set(1, 0.3, 1);
       walk = true; r = 0.45; break;
+    case 'banana': {
+      // 26.12.6 원숭이 밥 : 접시 위 바나나 한 송이
+      cyl(0.42, 0.34, 0.08, color, 0, 0.04, 0, 20);
+      for (let k = 0; k < 5; k++) {
+        const b = mesh(new THREE.TorusGeometry(0.2, 0.05, 6, 12, Math.PI * 0.8), 0xffd84a);
+        b.rotation.set(Math.PI / 2, 0, -0.6 + k * 0.3); b.position.set(-0.04 + k * 0.02, 0.13 + k * 0.012, 0.02); g.add(b);
+      }
+      sph(0.05, 0x6a4a2a, -0.18, 0.15, -0.05);
+      g.userData.banana = true;
+      r = 0.4; break;
+    }
     case 'cake':
       cyl(0.45, 0.45, 0.35, 0xfff4e0, 0, 0.18, 0, 20);
       cyl(0.46, 0.46, 0.08, color, 0, 0.37, 0, 20);
@@ -251,6 +262,16 @@ export function makeFurniture(id, color = 0xffb3c8, data = {}) {
       for (let k = 0; k < 5; k++) { const a = k * 1.25; sph(0.3, 0x6fc35f, Math.cos(a) * 0.25, 2.0 + (k % 2) * 0.15, Math.sin(a) * 0.25); }
       spot = { x: 0.6, y: 1.05, z: 0 }; g.userData.hang = true;
       r = 0.45; break;
+    }
+    case 'monkeytree': {
+      cyl(0.4, 0.32, 0.4, color, 0, 0.2, 0);
+      cyl(0.11, 0.14, 1.8, 0x8a5a3a, 0, 1.2, 0, 8);
+      for (const s2 of [-1, 1]) { const br = mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.9, 6), 0x8a5a3a); br.rotation.z = Math.PI / 2; br.position.set(0.4 * s2, 1.35 + (s2 > 0 ? 0.25 : 0), 0); g.add(br); }
+      { const rope = mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.7, 5), 0xd8b078); rope.position.set(-0.75, 1.0, 0); g.add(rope); }
+      for (let k = 0; k < 6; k++) { const a = k * 1.05; sph(0.32, 0x4fb34f, Math.cos(a) * 0.3, 2.2 + (k % 2) * 0.15, Math.sin(a) * 0.3); }
+      for (let k = 0; k < 3; k++) { const b = mesh(new THREE.CapsuleGeometry(0.035, 0.14, 3, 6), 0xffd84a); b.position.set(0.25 + k * 0.06, 1.9, 0.2); b.rotation.z = 0.4; g.add(b); }
+      spot = { x: 0.6, y: 1.3, z: 0 }; g.userData.hang = true;
+      r = 0.5; break;
     }
     case 'chickbox': {
       box(0.9, 0.06, 0.7, 0xd8b078, 0, 0.03, 0);
@@ -512,7 +533,7 @@ export class House {
     const b = mesh(new THREE.CylinderGeometry(0.45, 0.32, 0.25, 20), 0xff8fb3); b.position.y = 0.12; g.add(b);
     const inner = mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.02, 20), 0xffffff); inner.position.y = 0.25; g.add(inner);
     const food = new THREE.Group();
-    const foodC = pets.map(p => ({ dog: 0xa0663e, cat: 0x8fb8d8, chick: 0xf2d27a, rabbit: 0xff9a3a, parrot: 0x6a5a4a, redpanda: 0x7fcf62, sloth: 0x5fb35a }[p.type]));
+    const foodC = pets.map(p => ({ dog: 0xa0663e, cat: 0x8fb8d8, chick: 0xf2d27a, rabbit: 0xff9a3a, parrot: 0x6a5a4a, redpanda: 0x7fcf62, sloth: 0x5fb35a, monkey: 0xffd84a }[p.type]));
     for (let k = 0; k < 12; k++) { const a = k * 0.52, rr = (k % 3) * 0.1 + 0.05; const f = mesh(new THREE.SphereGeometry(0.08, 6, 5), foodC[k % foodC.length]); f.position.set(Math.cos(a) * rr, 0.3 + (k % 2) * 0.04, Math.sin(a) * rr); food.add(f); }
     g.add(food); this.foodMesh = food;
     const icon = emojiSprite(pets.length > 1 ? '🍽️' : def.food, 0.5); icon.position.y = 0.9; g.add(icon); this.bowlIcon = icon;

@@ -149,7 +149,7 @@ export class Wildlife {
     for (let i = 0; i < 5; i++) {
       const m = makeMagpie('black'); this.group.add(m);
       const tr = pick(trees);
-      const mp = { id: this.newId(), m, tree: tr, state: 'perch', timer: rand(3, 10), from: new THREE.Vector3(), to: new THREE.Vector3(), k: 0, dur: 1, partner: null, leader: false, paired: 0, color: 'black', ph: Math.random() * 6 };
+      const mp = { id: this.newId(), m, tree: tr, state: 'perch', timer: rand(3, 10), from: new THREE.Vector3(), to: new THREE.Vector3(), k: 0, dur: 1, partner: null, leader: false, paired: 0, color: 'black', ph: Math.random() * 6, bornAt: Date.now() };
       this.perchSpot(tr, m.position);
       this.magpies.push(mp);
     }
@@ -559,7 +559,7 @@ export class Wildlife {
       const id = r[0]; if (this.gone.has(id)) continue; seenM.add(id);
       let mp = this.magpies.find(x => x.id === id);
       const color = /^[a-z]{2,10}$/.test(r[1]) ? r[1] : 'black';
-      if (!mp) { const m = makeMagpie(color); this.group.add(m); m.position.set(n(r[2]), n(r[3]), n(r[4])); mp = { id, m, remote: true, color, tgt: new THREE.Vector3(), ph: Math.random() * 6 }; this.magpies.push(mp); }
+      if (!mp) { const m = makeMagpie(color); this.group.add(m); m.position.set(n(r[2]), n(r[3]), n(r[4])); mp = { id, m, remote: true, color, tgt: new THREE.Vector3(), ph: Math.random() * 6, bornAt: Date.now() }; this.magpies.push(mp); }
       if (mp.color !== color) this.dye(mp.m, color, true);
       mp.tgt.set(n(r[2]), n(r[3]), n(r[4])); mp.goalYaw = n(r[5]);
       mp.state = r[6] === 'f' ? 'fly' : 'perch'; mp.hidden = r[6] === 'h';
@@ -757,10 +757,17 @@ export class Wildlife {
     }
     return null;
   }
+  // 26.12.6 밖 까치 수 줄이기 : 날아가서 사라짐 (내가 움직이는 까치만)
+  dropMagpie(mp) {
+    const i = this.magpies.indexOf(mp); if (i < 0 || (mp.remote && !mp.mine)) return false;
+    if (mp.partner) { mp.partner.partner = null; mp.partner.leader = false; }
+    this.group.remove(mp.m); this.magpies.splice(i, 1);
+    return true;
+  }
   addMagpie(color = 'black', at = null) {
     const m = makeMagpie(color); this.group.add(m);
     const trees = this.world.trees.filter(t => Math.hypot(t.x, t.z) < 75 && t.type !== 'pine');
-    const mp = { id: this.newId(), m, tree: pick(trees), state: 'perch', timer: 1, from: new THREE.Vector3(), to: new THREE.Vector3(), k: 0, dur: 1, partner: null, leader: false, paired: 0, color, ph: Math.random() * 6 };
+    const mp = { id: this.newId(), m, tree: pick(trees), state: 'perch', timer: 1, from: new THREE.Vector3(), to: new THREE.Vector3(), k: 0, dur: 1, partner: null, leader: false, paired: 0, color, ph: Math.random() * 6, bornAt: Date.now() };
     if (at) m.position.copy(at); else m.position.set(mp.tree.x + 60, 30, mp.tree.z);
     this.flyMagpie(mp, mp.tree);
     this.magpies.push(mp);

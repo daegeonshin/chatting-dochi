@@ -88,6 +88,8 @@ export const PETS = [
   { id: 'parrot', name: '앵무새', emo: '🦜', colors: [['green', '초록색', 0x4cc35a], ['rainbow', '빨강 노랑 파랑', 0xe8433f], ['yellow', '노랑색', 0xffd84d], ['white', '흰색', 0xfaf8f2]], food: '🌻', foodName: '해바라기씨', special: 'fly' },
   { id: 'redpanda', name: '레서판다', emo: '🦊', colors: [['orange', '주황색', 0xe0702a], ['apricot', '살구색', 0xf2b48a]], food: '🎋', foodName: '대나무', special: 'climb' },
   { id: 'sloth', name: '나무늘보', emo: '🦥', colors: [['brown', '갈색', 0x9a7a5a]], food: '🍃', foodName: '나뭇잎', special: 'climb' },
+  // 26.12.6 따님 : 원숭이, 밥은 바나나 (집꾸미기 🍌 바나나를 먹음)
+  { id: 'monkey', name: '원숭이', emo: '🐵', colors: [['brown', '갈색', 0x8a5a3a], ['beige', '베이지색', 0xd8b48a]], food: '🍌', foodName: '바나나', special: 'climb' },
 ];
 
 export const VEHICLES = [
@@ -115,6 +117,7 @@ export const FURNITURE = [
   { id: 'cake', name: '케이크', emo: '🎂' },
   { id: 'sapling', name: '작은 나무', emo: '🌱' },
   { id: 'pond', name: '연못', emo: '💧' },
+  { id: 'banana', name: '바나나 (원숭이 밥)', emo: '🍌' },
 ];
 export const FURN_COLORS = [0xffb3c8, 0x8fd3ff, 0xc9a7ff, 0xffd84d, 0x8fdc8f, 0xffffff, 0xc89060];
 
@@ -129,6 +132,7 @@ export const PET_HOMES = [
   { id: 'grasscage', name: '잔디 케이지', emo: '🐰', for: ['rabbit', 'redpanda'] },
   { id: 'doghouse', name: '개집', emo: '🐶', for: ['dog'] },
   { id: 'slothtree', name: '나무늘보 나무', emo: '🦥', for: ['sloth'] },
+  { id: 'monkeytree', name: '원숭이 나무', emo: '🐵', for: ['monkey'] },
   { id: 'chickbox', name: '병아리 상자', emo: '🐥', for: ['chick'] },
   { id: 'nest', name: '둥지', emo: '🪺', for: ['magpie'] },
 ];
@@ -141,6 +145,8 @@ export const MAGPIE_COLORS = {
   purple: { name: '보라', hex: 0x8a5ad5 }, yellow: { name: '노랑', hex: 0xf2c94c }, red: { name: '빨강', hex: 0xe8433f },
   lime: { name: '연두', hex: 0x9ad448 }, sky: { name: '하늘', hex: 0x8fd3ff }, lightpink: { name: '연핑크', hex: 0xffc0d8 },
   lavender: { name: '연보라', hex: 0xc9a7ff }, gray: { name: '회색', hex: 0x9b9ba4 }, teal: { name: '청록', hex: 0x2aa8a0 }, mint: { name: '민트', hex: 0x9ff0d0 },
+  // 26.12.6 따님 : 노랑 + 하양 = 연노랑, 빨강 + 노랑 = 주황, 주황 + 연노랑 = 베이지
+  lightyellow: { name: '연노랑', hex: 0xfff09a }, orange: { name: '주황', hex: 0xff9a3c }, beige: { name: '베이지', hex: 0xe6cfa6 },
 };
 
 // 시간 (분)
@@ -164,5 +170,8 @@ export function breedColor(a, b) {
   if (has('black', 'white')) return 'gray';
   if (has('sky', 'gray')) return 'teal';
   if (has('teal', 'white')) return 'mint';
+  if (has('yellow', 'white')) return 'lightyellow';
+  if (has('red', 'yellow')) return 'orange';
+  if (has('orange', 'lightyellow')) return 'beige';
   return Math.random() < 0.5 ? a : b;
 }

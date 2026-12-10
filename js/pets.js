@@ -153,6 +153,33 @@ export function makePetModel(type, colorId) {
       L.rotation.z = 0.3 * s; g.add(L); parts.legs.push(L);
     }
   }
+  if (type === 'monkey') {
+    // 26.12.6 원숭이 : 둥근 몸, 하트 모양 얼굴, 큰 귀, 말린 꼬리
+    const face = 0xf2d6b0;
+    const body = mesh(S(0.27), c); body.scale.set(0.95, 1.0, 0.9); body.position.y = 0.38; g.add(body);
+    const belly = mesh(S(0.18), face); belly.scale.set(1, 1.1, 0.5); belly.position.set(0, 0.36, 0.17); g.add(belly);
+    head.position.set(0, 0.74, 0.08);
+    head.add(mesh(S(0.25, 18, 14), c));
+    for (const s of [-1, 1]) {
+      const fm = mesh(S(0.12, 12, 10), face); fm.scale.set(1, 1.05, 0.6); fm.position.set(0.07 * s, 0.03, 0.16); head.add(fm);
+      const ear = mesh(S(0.1, 10, 8), c); ear.scale.set(0.5, 1, 1); ear.position.set(0.26 * s, 0.02, 0); head.add(ear); parts.ears.push(ear);
+      const ein = mesh(S(0.06, 8, 6), face); ein.scale.set(0.4, 1, 1); ein.position.set(0.29 * s, 0.02, 0.02); head.add(ein);
+    }
+    const muzzle = mesh(S(0.13, 12, 10), face); muzzle.scale.set(1.15, 0.75, 0.75); muzzle.position.set(0, -0.09, 0.17); head.add(muzzle);
+    for (const s of [-1, 1]) { const n = mesh(S(0.015, 6, 5), 0x3a2a20); n.position.set(0.025 * s, -0.06, 0.27); head.add(n); }
+    const smile = mesh(new THREE.TorusGeometry(0.05, 0.01, 4, 10, Math.PI), 0x3a2a20); smile.rotation.z = Math.PI; smile.position.set(0, -0.12, 0.26); head.add(smile);
+    eyes(head, 0.05, 0.22, 0.07, 0.04);
+    // 긴 팔과 짧은 다리
+    for (const s of [-1, 1]) for (const [z, y, len] of [[0.1, 0.52, 0.32], [-0.08, 0.26, 0.2]]) {
+      const L = new THREE.Group(); L.position.set(0.2 * s, y, z);
+      const limb = mesh(new THREE.CapsuleGeometry(0.055, len, 4, 6), c); limb.position.y = -len / 2 - 0.04; L.add(limb);
+      const paw = mesh(S(0.06, 8, 6), face); paw.position.y = -len - 0.08; L.add(paw);
+      L.rotation.z = (len > 0.25 ? 0.25 : 0.05) * s; g.add(L); parts.legs.push(L);
+    }
+    const tail = new THREE.Group(); tail.position.set(0, 0.3, -0.24);
+    for (let i = 0; i < 9; i++) { const a = i * 0.42; const b = mesh(S(0.045, 8, 6), c); b.position.set(0, Math.sin(a) * 0.22 + i * 0.02, -Math.min(i, 5) * 0.06 + (i > 5 ? (i - 5) * 0.04 : 0)); tail.add(b); }
+    g.add(tail); parts.tail = tail;
+  }
   const shadow = blobShadow(0.38); shadow.position.y = 0.02; g.add(shadow);
   parts.shadow = shadow;
   outline(g, 0.016, 0x4a3048, 0.05);
@@ -177,7 +204,9 @@ export class Pet {
     this.target = null; this.timer = 0; this.happy = 0;
     this.icon = null; this.iconTimer = 0;
     this.scene = null;
+    this.ground = null; // 26.12.10 동굴 안 산책 : 땅 높이를 동굴 것으로
   }
+  hgt(x, z) { return this.ground ? this.ground(x, z) : height(x, z); }
 
   setName(name) {
     this.data.name = name;
@@ -250,7 +279,7 @@ export class Pet {
       for (let i = 0; i <= 28; i++) {
         const a = a0 + (i / 28) * Math.PI * 2, R = 82;
         const x = Math.cos(a) * R, z = Math.sin(a) * R;
-        this.path.push(new THREE.Vector3(x, height(x, z) + 15 + Math.sin(i * 0.9) * 3, z));
+        this.path.push(new THREE.Vector3(x, this.hgt(x, z) + 15 + Math.sin(i * 0.9) * 3, z));
       }
       this.pathI = 0; this.sub = 'fly'; this.flyT = 0;
       sfx.tweet(0.1);
@@ -289,7 +318,7 @@ export class Pet {
   // 앵무새 : 팔 ↔ 바닥 (더블탭)
   toggleGround() {
     if (this.def.id !== 'parrot' || this.mode !== 'walk') return null;
-    if (this.sub === 'perch') { this.groundWalk = true; this.sub = 'follow'; this.ctx.player.avatar.perch = false; this.pos.y = height(this.pos.x, this.pos.z); return `${this.data.name}(이)가 내려와서 따라와요`; }
+    if (this.sub === 'perch') { this.groundWalk = true; this.sub = 'follow'; this.ctx.player.avatar.perch = false; this.pos.y = this.hgt(this.pos.x, this.pos.z); return `${this.data.name}(이)가 내려와서 따라와요`; }
     this.groundWalk = false; this.sub = 'perch'; return `${this.data.name}(이)가 팔에 올라왔어요`;
   }
   // 안기 / 내려놓기 (main의 들기 시스템이 위치를 맞춤)
@@ -327,18 +356,24 @@ export class Pet {
         else if (!this.target || this.moveTo(this.target.x, this.target.z, 1.8 * slow, dt, env)) { this.sub = 'idle'; this.timer = rand(2, 6); this.target = null; if (Math.random() < 0.3) this.showIcon(['🌼', '💕', '🎵'][Math.floor(Math.random() * 3)], 1.5); }
         this.pos.x = clamp(this.pos.x, R.x0 + 0.3, R.x1 - 0.3); this.pos.z = clamp(this.pos.z, R.z0 + 0.3, R.z1 - 0.3);
       }
-      this.pos.y = height(this.pos.x, this.pos.z);
+      this.pos.y = this.hgt(this.pos.x, this.pos.z);
     } else if (this.mode === 'home') {
       const night = this.ctx.isNight && this.ctx.isNight();
       const hi = this.homeItem(home);
       // 밤 : 펫 집(없으면 침대 옆)에서 잠
-      if (night && !['toBed', 'sleep', 'eat', 'toBowl'].includes(this.sub)) {
+      if (night && !['toBed', 'sleep', 'eat', 'toBowl', 'toBanana', 'eatBanana'].includes(this.sub)) {
         this.sub = 'toBed';
         if (hi) { this.bedSpot = home.spotOf(hi, hi.userData.sleepSpot ? 'sleepSpot' : 'spot'); this.skipItem = hi; }
         else { const bed = home.bedItem(); this.bedSpot = new THREE.Vector3(bed.position.x + 1.8 + rand(-0.4, 0.4), 0, bed.position.z + rand(0, 1.2)); this.skipItem = null; }
       }
       if (!night && (this.sub === 'sleep' || this.sub === 'toBed')) { this.sub = 'idle'; this.timer = 0.5; this.skipItem = null; this.pos.y = 0; }
-      if (home.bowlFull && this.hungry && !['eat', 'toBowl', 'sleep', 'toBed'].includes(this.sub)) { this.sub = 'toBowl'; this.skipItem = null; this.pos.y = 0; }
+      // 26.12.6 원숭이는 배고프면 집에 놓아 둔 🍌 바나나부터 먹음 (먹으면 바나나가 없어짐)
+      if (this.def.id === 'monkey' && this.hungry && !['eat', 'toBowl', 'toBanana', 'eatBanana', 'sleep', 'toBed'].includes(this.sub)) {
+        let bn = null, bd = 1e9;
+        for (const it of home.items) if (it.userData.banana) { const d = Math.hypot(it.position.x - this.pos.x, it.position.z - this.pos.z); if (d < bd) { bd = d; bn = it; } }
+        if (bn) { this.banana = bn; this.sub = 'toBanana'; this.skipItem = bn; this.pos.y = 0; }
+      }
+      if (home.bowlFull && this.hungry && !['eat', 'toBowl', 'toBanana', 'eatBanana', 'sleep', 'toBed'].includes(this.sub)) { this.sub = 'toBowl'; this.skipItem = null; this.pos.y = 0; }
       if (this.sub === 'toBed' || this.sub === 'toHome') {
         const sp = this.sub === 'toBed' ? this.bedSpot : this.homeSpot;
         if (!sp) { this.sub = 'idle'; }
@@ -363,6 +398,20 @@ export class Pet {
         if (this.timer <= 0) { this.sub = 'idle'; this.timer = rand(1, 3); this.pos.y = 0; this.skipItem = null; const p = home.randomSpot(this.pos); this.target = p; this.sub = 'wander'; }
       } else if (this.sub === 'toBowl') {
         if (this.moveTo(home.bowl.x, home.bowl.z - 0.85, 2.2 * slow, dt, env)) { this.sub = 'eat'; this.timer = 3; this.yaw = 0; sfx.eat(); }
+        this.pos.y = 0;
+      } else if (this.sub === 'toBanana') {
+        const bn = this.banana;
+        if (!bn || !home.items.includes(bn)) { this.sub = 'idle'; this.timer = 0.5; this.skipItem = null; }
+        else if (this.moveTo(bn.position.x, bn.position.z + 0.75, 2.2 * slow, dt, env)) { this.sub = 'eatBanana'; this.timer = 3; this.yaw = Math.PI; sfx.eat(); }
+        this.pos.y = 0;
+      } else if (this.sub === 'eatBanana') {
+        this.timer -= dt;
+        this.parts.head.rotation.x = 0.4 + Math.sin(this.t * 14) * 0.15;
+        if (this.timer <= 0) {
+          if (this.banana && home.items.includes(this.banana)) home.removeItem(this.banana);
+          this.banana = null; this.skipItem = null;
+          this.data.lastFed = Date.now(); this.sub = 'idle'; this.parts.head.rotation.x = 0; this.showIcon('🍌'); this.checkHealth(); this.ctx.onSave();
+        }
         this.pos.y = 0;
       } else if (this.sub === 'eat') {
         this.timer -= dt;
@@ -404,11 +453,11 @@ export class Pet {
         const behind = 1.6 + Math.floor(wi / 2) * 1.1, side = (wi % 2 ? -0.9 : 0.9);
         const tx = pp.x - Math.sin(player.yaw) * behind + Math.cos(player.yaw) * side;
         const tz = pp.z - Math.cos(player.yaw) * behind - Math.sin(player.yaw) * side;
-        if (dPlayer > 35) { this.pos.set(tx, height(tx, tz), tz); }
+        if (dPlayer > 35) { this.pos.set(tx, this.hgt(tx, tz), tz); }
         const fast = player.riding ? 1.6 : 1;
         if (Math.hypot(tx - this.pos.x, tz - this.pos.z) > 0.8) this.moveTo(tx, tz, (dPlayer > 4 ? 8 : 5) * fast * slow, dt, env);
         else this.speed *= 0.8;
-        this.pos.y = height(this.pos.x, this.pos.z);
+        this.pos.y = this.hgt(this.pos.x, this.pos.z);
         if (isBird && !this.groundWalk && dPlayer < 1.5 && !player.riding) this.sub = 'perch';
         if (isBird && this.groundWalk && this.speed > 0.3) air = Math.abs(Math.sin(this.t * 12)) * 0.12;
       } else if (this.sub === 'run') {
@@ -417,7 +466,7 @@ export class Pet {
           this.target = { x: MEADOW.x + Math.cos(a) * r, z: MEADOW.z + Math.sin(a) * r };
           if (inMeadow(this.pos.x, this.pos.z) && Math.random() < 0.3) this.showIcon(['🎵', '💕', '✨'][Math.floor(Math.random() * 3)], 1.5);
         }
-        this.pos.y = height(this.pos.x, this.pos.z);
+        this.pos.y = this.hgt(this.pos.x, this.pos.z);
         if (this.def.id === 'rabbit' || this.def.id === 'chick') air = Math.abs(Math.sin(this.t * 9)) * 0.25;
       } else if (this.sub === 'climbGo') {
         const tr = this.tree;
@@ -430,7 +479,7 @@ export class Pet {
           this.pos.y = tr.y + this.climbing * tr.trunkY;
           this.yaw = ang + Math.PI;
           if (this.climbing >= 1) this.sub = 'climb';
-        } else this.pos.y = height(this.pos.x, this.pos.z);
+        } else this.pos.y = this.hgt(this.pos.x, this.pos.z);
       } else if (this.sub === 'climb') {
         // 나무에 꼭 매달려 그대로 있음
         this.speed = 0;
@@ -481,8 +530,8 @@ export class Pet {
     const flap = this.sub === 'fly' ? Math.sin(this.t * 22) * 1.1 : (this.happy > 0 ? Math.sin(this.t * 20) * 0.6 : 0);
     P.wings.forEach((wg, i) => wg.rotation.z = (i ? -1 : 1) * (flap > 0 ? flap : flap * 0.3) * (i ? 1 : 1));
     P.head.rotation.y = this.sub === 'eat' || sleeping ? 0 : Math.sin(this.t * 0.7) * 0.25;
-    if (this.sub !== 'eat') P.head.rotation.x = sleeping ? 0.45 : sick ? 0.3 : 0;
-    P.shadow.visible = this.sub !== 'fly' && this.sub !== 'perch' && this.sub !== 'carried' && !climbingNow && this.pos.y < 0.05 + (this.mode === 'walk' ? height(this.pos.x, this.pos.z) : 0);
+    if (this.sub !== 'eat' && this.sub !== 'eatBanana') P.head.rotation.x = sleeping ? 0.45 : sick ? 0.3 : 0;
+    P.shadow.visible = this.sub !== 'fly' && this.sub !== 'perch' && this.sub !== 'carried' && !climbingNow && this.pos.y < 0.05 + (this.mode === 'walk' ? this.hgt(this.pos.x, this.pos.z) : 0);
     const s = this.sub === 'fly' ? 1.4 : 1;
     this.model.scale.setScalar(s);
     this.label.visible = this.sub !== 'fly';

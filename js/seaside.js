@@ -17,6 +17,7 @@ const BREAKWATER = { x0: -23, x1: -18, z0: 12, z1: 82, y: 1.0 };
 const DOCK = [{ x0: 8, x1: 11.5, z0: 12, z1: 42, y: 0.55 }, { x0: 2, x1: 20, z0: 40, z1: 43.5, y: 0.55 }];
 const PIERS = [BREAKWATER, ...DOCK];
 const ISLAND = { x: -46, z: 94, r: 11 };
+const CAVE_MOUTH = { x: -79, z: 8 }; // 26.12.10 서쪽 절벽 동굴 입구 앞 (마을 좌표)
 
 const flatK = x => sm(-74, -64, x) * sm(-26, -36, x);   // 갯벌 (서쪽 바닷가)
 const capeK = x => sm(46, 60, x);                        // 동쪽 곶
@@ -381,12 +382,44 @@ export class SeaTown {
       const rock = mesh(new THREE.DodecahedronGeometry(s, 0), i % 3 ? 0x8f8a86 : 0x7a7470);
       rock.position.set(x, WY + s * 0.2, z); rock.rotation.set(r() * 3, r() * 3, 0); st.add(rock);
     }
+    this.buildCaveMouth(st);
     // 무인도 : 야자수 두 그루
     for (const [dx, dz] of [[-2, -1], [3, 2]]) { const x = ISLAND.x + dx, z = ISLAND.z + dz; this.put(st, palm(r), x, z); this.circle(x, z, 0.4); }
     this.label(this.group, '🏝️ 작은 무인도', ISLAND.x, 5.5, ISLAND.z - 4, '#ffffff', 'rgba(60,160,120,0.9)', 1);
     this.label(this.group, '🐚 갯벌', -50, 2.2, 24, '#ffffff', 'rgba(140,110,80,0.9)', 0.9);
     // 갈매기 (방파제 담과 선착장 기둥 위)
     for (const [x, z] of [[-22.6, 36], [-22.6, 44], [-22.6, 58], [8.2, 22], [11.3, 30], [19.6, 43.3]]) { const g = seagull(); const y = seaHeight(x, z) + (x < -20 ? 1.15 : 0.15); g.position.set(x, y, z); g.rotation.y = r() * 6; st.add(g); }
+  }
+
+  // 26.12.10 따님 4차 2단계 : 서쪽 절벽의 바위 동굴 입구 (입구는 동쪽 갯벌을 바라봄)
+  buildCaveMouth(st) {
+    const r = this.r, cx = CAVE_MOUTH.x - 3.6, cz = CAVE_MOUTH.z;
+    const y0 = seaHeight(CAVE_MOUTH.x, cz);
+    const cols = [0x8f8a86, 0x7a7470, 0x9a948e];
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, rr = i < 10 ? 2.6 + r() * 1.4 : 1.2 + r();
+      const s = 1.8 + r() * 1.6;
+      const x = cx + Math.cos(a) * rr * 0.8, z = cz + Math.sin(a) * rr * 1.2;
+      if (x > cx + 1.2 && Math.abs(z - cz) < 2.2) continue; // 입구 자리는 비움
+      const rock = mesh(new THREE.DodecahedronGeometry(s, 0), cols[i % 3]);
+      rock.position.set(x, y0 + s * 0.6 + (i >= 10 ? 2.6 : 0), z); rock.rotation.set(r() * 3, r() * 3, r() * 3); st.add(rock);
+    }
+    // 입구 위 아치 돌과 어두운 구멍
+    const top = mesh(new THREE.DodecahedronGeometry(2.2, 0), 0x86807a); top.scale.set(0.9, 0.7, 1.4); top.position.set(cx + 2.2, y0 + 4.4, cz); st.add(top);
+    for (const s of [-1, 1]) { const side = mesh(new THREE.DodecahedronGeometry(1.4, 0), 0x7a7470); side.scale.set(0.8, 1.6, 0.8); side.position.set(cx + 2.4, y0 + 1.6, cz + s * 2.2); st.add(side); }
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(1.75, 20, 0, Math.PI), new THREE.MeshBasicMaterial({ color: 0x120e18 }));
+    hole.position.set(cx + 2.75, y0 - 0.05, cz); hole.rotation.y = Math.PI / 2; hole.scale.y = 1.6; hole.userData.keep = true; hole.userData.noOutline = true;
+    this.group.add(hole);
+    const deep = mesh(BOX(2.4, 2.7, 3.2), 0x120e18); deep.position.set(cx + 1.4, y0 + 1.35, cz); deep.userData.noOutline = true; st.add(deep);
+    // 횃불 두 개
+    for (const s of [-1, 1]) {
+      const pole = mesh(new THREE.CylinderGeometry(0.07, 0.09, 1.8, 6), 0x5a4030); this.put(st, pole, CAVE_MOUTH.x - 0.3, cz + s * 2.4, 0.9);
+      const fire = mesh(new THREE.SphereGeometry(0.22, 8, 6), 0xffb040, { emissive: 0xd06010 }); this.put(st, fire, CAVE_MOUTH.x - 0.3, cz + s * 2.4, 1.9);
+      this.circle(CAVE_MOUTH.x - 0.3, cz + s * 2.4, 0.2);
+    }
+    this.circle(cx, cz, 3.4);
+    this.label(this.group, '🕳️ 바위 동굴', cx + 2.5, y0 + 6.6, cz, '#ffffff', 'rgba(90,70,130,0.92)', 1.1);
+    this.caveDoor = { x: this.wx(CAVE_MOUTH.x), z: this.wz(cz) };
   }
 
   // 움직이거나 누를 수 있는 것 (합치지 않음)

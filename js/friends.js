@@ -27,6 +27,7 @@ export function packMe(G, walkers) {
   const pets = walkers.slice(0, 4).map(w => [w.data.type, w.data.color, r2(w.pos.x), r2(w.pos.y), r2(w.pos.z), r2(w.yaw || 0)].join(',')).join(';');
   const st = { m: G.mode === 'forest' ? 'forest' : 'house', x: r2(p.pos.x), y: r2(p.pos.y), z: r2(p.pos.z), a: r2(p.yaw), r: p.riding || '', s: G.sleeping ? 1 : 0, pt: G.mode === 'forest' ? pets : '' };
   if (st.m === 'house') st.h = G.visit ? G.visit.slot : (G.mySlot || 0); // 어느 집 안인지 (놀러 간 친구 집이면 그 집 번호)
+  if (G.mode === 'cave') delete st.h; // 26.12.10 동굴 안 : 집 번호 없이 보내 친구 화면 어디에도 보이지 않음 (DB 규칙은 그대로)
   return st;
 }
 
