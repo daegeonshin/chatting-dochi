@@ -23,7 +23,8 @@ import { PET_HOMES, homeFor } from './data.js';
 import { uid } from './save.js';
 import { BerryTrees, makeBerryMesh, BERRY_NAMES } from './berries.js';
 import { Dandelions, makeDandelionMesh } from './dandelions.js';
-import { SeaTown, SEA, isSea } from './seaside.js';
+import { SeaTown, SEA, isSea, SEA_WY, BOAT_Y, boatCollide, boatStart, landNear, atBoatDock } from './seaside.js';
+import { FISH, pickFish, TANK_MAX, syncTanks, updateTanks } from './fish.js';
 import { Cave, ORES, CAVE_START, CAVE_ROOF } from './cave.js';
 import { Road, ROAD_START } from './road.js';
 import { itemInfo, listItems, countAll, addTo, takeFrom, migrateBag, makeShellMesh, carryFor, keyOfCarry } from './bag.js';
@@ -39,7 +40,8 @@ import { unpackStyle } from './data.js';
 import { SLOTS } from './world.js';
 
 const S = load();
-migrateHouse(S); migrateHouse3(S); migrateVilla(S); migrateBag(S); // 26.12.10 조개, 광석 숫자는 🛍️ 봉지로 // 넓은 집으로 이사, 화장실과 주방 없앰, 비닐하우스는 별장으로 (예전 가구 자리 옮김)
+migrateHouse(S); migrateHouse3(S); migrateVilla(S); migrateBag(S); // 26.12.10 조개, 광석 숫자는 🛍️ 봉지로
+if (!Array.isArray(S.tank)) S.tank = []; // 26.12.10 수조 물고기 // 넓은 집으로 이사, 화장실과 주방 없앰, 비닐하우스는 별장으로 (예전 가구 자리 옮김)
 if (S.room) setHouseSlot(S.room.slot); // 친구 방에서는 내 집이 방에서 맡은 자리에 있음
 G_SLOT.v = S.room ? S.room.slot : 0;
 const persist = () => {
@@ -761,7 +763,7 @@ function refreshButtons() {
   const p = G.player;
   if (!p) return;
   const r = p.riding;
-  $('btn-jump').style.display = (r === 'bike' || r === 'plane' || r === 'car' || G.sleeping) ? 'none' : '';
+  $('btn-jump').style.display = (r === 'bike' || r === 'plane' || r === 'car' || r === 'boat' || G.sleeping) ? 'none' : '';
   $('btn-up').style.display = $('btn-down').style.display = r === 'plane' ? '' : 'none';
   $('btn-dismount').style.display = r ? '' : 'none';
   const sp = $('btn-special');
@@ -784,6 +786,7 @@ for (const [id, v] of [['btn-up', 1], ['btn-down', -1]]) {
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => { if (G.player.lift === v) G.player.lift = 0; });
 }
 onPress($('btn-dismount'), () => {
+  if (G.player.riding === 'boat') { leaveBoat(); return; }
   const r = G.player.dismount();
   if (r === 'landing') toast('천천히 내려가요 ✈️');
   refreshButtons();
@@ -817,7 +820,7 @@ function itemGrid(store, onPick, empty) {
   const grid = el('div', 'grid');
   for (const [k, n] of list) {
     const it = itemInfo(k);
-    const card = el('div', 'card', `<div class="emo">${it.emo}</div><div>${it.name}</div><small>${n}개</small>`);
+    const card = el('div', 'card', `<div class="emo">${it.emo}</div><div>${it.name}</div><small>${n}${k.startsWith('fish:') ? '마리' : '개'}</small>`);
     if (onPick) card.onclick = () => onPick(k);
     grid.appendChild(card);
   }
@@ -830,6 +833,85 @@ function bagPanel() {
   });
 }
 onPress($('btn-bag'), bagPanel);
+// ───────── 26.12.10 따님 4차 5단계 : ⛵ 배 타기, 🎣 낚시, 🐠 수조 ─────────
+// 배는 선착장 가로 데크 끝에서 타고, 바다 위에서만 다님. 물가나 선착장 가까이에서 내림
+const boatEnv = { height: () => BOAT_Y, collide: p => boatCollide(p) };
+function boardBoat() {
+  if (G.player.riding) { toast('탈것에서 내려서 타요'); return; }
+  if (G.carry && G.carry.kind !== 'pet') { toast('들고 있는 건 🛍️ 봉지에 넣거나 내려놓고 타요'); return; }
+  if (G.carry) dropCarry();
+  sfx.splash();
+  const s = boatStart(), p = G.player;
+  p.mount('boat'); p.pos.set(s.x, BOAT_Y, s.z); p.yaw = 0; p.vy = 0; p.speed = 0;
+  G.camYaw = Math.PI; camTarget.set(p.pos.x, p.pos.y + 1.3, p.pos.z);
+  walkers().forEach(w => w.sitInCar(p));
+  const n = Math.min(4, walkers().filter(w => w.sub !== 'perch').length);
+  toast(`⛵ 배를 탔어요!${n ? ` 동물 ${n}마리도 같이 탔어요.` : ''} 🎣 낚시하기를 눌러 물고기를 잡아요`, 4000);
+  refreshButtons();
+}
+function leaveBoat() {
+  const p = G.player, spot = landNear(p.pos.x, p.pos.z);
+  if (!spot) { toast('물가나 선착장 가까이 가서 내려요 ⛵', 2600); return; }
+  fishStop();
+  p.removeVehicle();
+  p.pos.set(spot.x, height(spot.x, spot.z), spot.z); p.vy = 0;
+  walkers().forEach((w, i) => { w.sitInCar(p); w.pos.set(spot.x + (i % 2 ? -0.6 : 0.6), 0, spot.z + 0.5 + Math.floor(i / 2) * 0.5); w.pos.y = height(w.pos.x, w.pos.z); });
+  sfx.place(); toast('배에서 내렸어요 ⚓'); refreshButtons();
+}
+// 낚시 : 던지기 → 기다리기(찌가 둥둥) → 입질(❗) 때 당기면 잡음. 늦거나 빠르면 도망감
+G.fishing = { st: 0, t: 0, bob: null };
+function fishStop() { const f = G.fishing; if (f.bob) { G.forest.remove(f.bob); f.bob = null; } f.st = 0; }
+function fishPress() {
+  const f = G.fishing, p = G.player;
+  if (f.st === 0) {
+    if (p.speed > 1.5) { toast('배를 멈추고 던져요 🎣'); return; }
+    const bob = new THREE.Group();
+    const top = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), toon({ color: 0xff4a4a })); top.position.y = 0.1; bob.add(top);
+    const bot = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), toon({ color: 0xffffff })); bob.add(bot);
+    const x = p.pos.x + Math.sin(p.yaw + 0.5) * 4, z = p.pos.z + Math.cos(p.yaw + 0.5) * 4;
+    bob.position.set(x, SEA_WY, z); G.forest.add(bob);
+    f.bob = bob; f.st = 1; f.t = rand(2.5, 6.5); f.at = [p.pos.x, p.pos.z];
+    sfx.splash(); toast('🎣 퐁! 찌가 쏙 들어가면 당겨요', 2500);
+  } else if (f.st === 1) { fishStop(); toast('너무 빨리 당겼어요. 다시 던져요 🎣'); }
+  else if (f.st === 2) {
+    fishStop();
+    const k = pickFish(), fi = FISH[k], n = addTo(S.bag, 'fish:' + k);
+    sfx.homerun ? sfx.homerun() : sfx.happy();
+    G.floatF.add(fi.emo, new THREE.Vector3(p.pos.x, p.pos.y + 2.2, p.pos.z), 0.8);
+    toast(`${fi.emo} ${fi.name}(을)를 잡았어요! 🛍️ 봉지에 쏙 (${n}마리). 집 🐠 수조에서 키울 수 있어요`, 4000);
+    persist();
+  }
+  refreshButtons();
+}
+function fishUpdate(dt) {
+  const f = G.fishing; if (!f.st) return;
+  const p = G.player;
+  if (p.riding !== 'boat' || Math.hypot(p.pos.x - f.at[0], p.pos.z - f.at[1]) > 2.5) { fishStop(); toast('배가 움직여서 낚싯줄을 감았어요 🎣'); return; }
+  f.t -= dt;
+  if (f.st === 1) {
+    f.bob.position.y = SEA_WY + Math.sin(G.t * 3) * 0.05;
+    if (f.t <= 0) { f.st = 2; f.t = 1.6; sfx.splash(); toast('❗ 입질! 지금 당겨요!', 1600); }
+  } else if (f.st === 2) {
+    f.bob.position.y = SEA_WY - 0.18 + Math.sin(G.t * 18) * 0.08;
+    if (f.t <= 0) { fishStop(); toast('앗, 물고기가 도망갔어요 🐟 다시 던져요'); }
+  }
+}
+// 수조 : 봉지 물고기를 넣고 꺼내기 (수조가 여러 개면 나눠 들어감, 수조마다 최대 TANK_MAX)
+const tankItems = () => G.house.items.filter(i => i.userData.kind === 'tank');
+function tankPanel() {
+  const cap = tankItems().length * TANK_MAX;
+  openPanel(`🐠 수조 (${S.tank.length}/${cap}마리)`, body => {
+    const fishKeys = Object.fromEntries(listItems(S.bag).filter(([k]) => k.startsWith('fish:')));
+    body.appendChild(el('div', 'p-info', '🛍️ 봉지 → 수조 : 누르면 한 마리씩 넣어요'));
+    body.appendChild(itemGrid(fishKeys, k => {
+      if (S.tank.length >= cap) { toast(`수조가 꽉 찼어요. 🐠 수조를 하나 더 놓으면 ${TANK_MAX}마리 더 들어가요`, 3200); return; }
+      if (takeFrom(S.bag, k)) { S.tank.push(k.slice(5)); sfx.splash(); persist(); tankPanel(); }
+    }, '봉지에 물고기가 없어요. 바닷가 ⛵ 배를 타고 🎣 낚시해요'));
+    body.appendChild(el('div', 'p-info', '🐠 수조 → 봉지 : 누르면 한 마리씩 꺼내요'));
+    const inTank = {}; for (const t of S.tank) inTank['fish:' + t] = (inTank['fish:' + t] || 0) + 1;
+    body.appendChild(itemGrid(inTank, k => { const i = S.tank.indexOf(k.slice(5)); if (i >= 0) { S.tank.splice(i, 1); addTo(S.bag, k); sfx.click(); persist(); tankPanel(); } }, '수조가 비었어요'));
+  });
+}
 function boxPanel() {
   openPanel(`🗃️ 보관 상자 (모두 ${countAll(S.box)}개)`, body => {
     body.appendChild(el('div', 'p-info', '🛍️ 봉지 → 상자 : 누르면 하나씩 넣어요'));
@@ -857,6 +939,8 @@ onPress($('btn-context'), () => {
   else if (c === 'exit') exitHouse();
   else if (c === 'exitVisit') leaveVisit();
   else if (c === 'enterCave') enterCave();
+  else if (c === 'boat') boardBoat();
+  else if (c && c.startsWith('fish')) fishPress();
   else if (c === 'exitCave') exitCave();
   else if (c === 'wake') wakeUp();
 
@@ -1417,9 +1501,10 @@ function toggleWindowTap(key) {
 // 탈것
 onPress($('btn-ride'), () => {
   if (G.mode === 'house') { toast('탈것은 밖에서 탈 수 있어요'); return; }
+  if (G.player.riding === 'boat') { toast('배에서 내린 다음 골라요 ⛵ 물가에서 내리기를 눌러요'); return; }
   openPanel('🚲 탈것', body => {
     const grid = el('div', 'grid');
-    VEHICLES.forEach(v => {
+    VEHICLES.filter(v => !v.hidden).forEach(v => {
       const card = el('div', 'card' + (G.player.riding === v.id ? ' on' : ''), `<div class="emo">${v.emo}</div><div>${v.name}</div>`);
       card.onclick = () => {
         closePanel(); sfx.click();
@@ -1546,7 +1631,7 @@ input.handlers.tap = (x, y) => {
       targets.push(...(G.house.doorMeshes || []).map(d => d.root));
       targets.push(...G.ducks.tapTargets());
       targets.push(...G.house.items.filter(i => i.userData.kind === 'nest')); // 둥지 : 알 놓기, 톡톡 하면 알 들기
-      targets.push(...G.house.items.filter(i => i.userData.kind === 'storebox')); // 26.12.10 보관 상자
+      targets.push(...G.house.items.filter(i => i.userData.kind === 'storebox' || i.userData.kind === 'tank')); // 26.12.10 보관 상자, 수조
     }
     if (G.deco) targets.push(...G.house.items);
   } else if (G.mode === 'cave') targets.push(...G.cave.tapTargets());
@@ -1564,6 +1649,7 @@ input.handlers.tap = (x, y) => {
   }
   lastTap = { o: dbl ? null : o, t: now, x, y };
   if (o && o.userData.ore) { mineOre(o); return; }
+  if (o && o.userData.kind === 'tank' && G.mode === 'house' && !G.deco) { if (!near(o.position, 4)) { toast('수조에 가까이 가요 🐠'); return; } sfx.splash(); tankPanel(); return; }
   if (o && o.userData.kind === 'storebox' && G.mode === 'house' && !G.deco) { if (!near(o.position, 4)) { toast('보관 상자에 가까이 가요 🗃️'); return; } sfx.door(); boxPanel(); return; }
 
   const pet = G.pets.find(p => p.root === o);
@@ -1775,7 +1861,8 @@ function frame() {
   if (G.mode === 'forest') {
     G.camYaw -= look.dx * 0.006;
     G.camPitch = clamp(G.camPitch + look.dy * 0.004, 0.05, 1.2);
-    p.update(dt, mv, G.camYaw, G.world);
+    p.update(dt, mv, G.camYaw, p.riding === 'boat' ? boatEnv : G.world);
+    if (p.riding === 'boat') { p.pos.y = BOAT_Y + Math.sin(G.t * 1.4) * 0.05; walkers().forEach(w => w.sitInCar(p)); fishUpdate(dt); }
     if (p.riding === 'car') walkers().forEach(w => w.sitInCar(p)); // 차가 움직인 뒤 뒷자리에 딱 붙게
     pushFromAnimals(G.forest, G.wild.groundCircles());
     updatePlace(p.pos.x);
@@ -1833,7 +1920,8 @@ function frame() {
     let bell = null;
     if (!p.riding && G.friends) for (const [sl, h] of Object.entries(G.world.friendHouses)) if (Math.hypot(p.pos.x - h.door.x, p.pos.z - h.door.z) < 3) bell = 'bell:' + sl;
     const cd = G.place === 'sea' && G.sea.caveDoor, nearCave = cd && !p.riding && Math.hypot(p.pos.x - cd.x, p.pos.z - cd.z) < 3;
-    setContext(nearDoor ? 'enter' : nearVilla ? 'enterVilla' : nearCave ? 'enterCave' : bell);
+    const boatC = p.riding === 'boat' ? 'fish' + G.fishing.st : !p.riding && G.place === 'sea' && atBoatDock(p.pos.x, p.pos.z) ? 'boat' : null;
+    setContext(boatC || (nearDoor ? 'enter' : nearVilla ? 'enterVilla' : nearCave ? 'enterCave' : bell));
     renderer.render(G.forest, camera);
   } else if (G.mode === 'cave') {
     // 26.12.10 동굴 : 숲처럼 뒤에서 따라가는 카메라, 천장과 바위벽 속으로는 안 들어감
@@ -1877,6 +1965,7 @@ function frame() {
     else p.avatar.update(dt, 0, false);
     if (!G.sleeping) pushFromAnimals(G.house.scene, G.birds.groundCircles());
     G.house.update(dt, night, G.weather);
+    { const tk = tankItems(); if (tk.length) { syncTanks(tk, S.tank); updateTanks(tk, G.t); } }
     updateCarry();
     G.floatH.update(dt);
     // 넓은 집 : 카메라가 나를 따라다니고, 가리는 벽은 흐려짐
@@ -1998,7 +2087,7 @@ function setContext(c) {
   if (!c) { b.style.display = 'none'; return; }
   b.style.display = '';
   const bf = c.startsWith('bell:') && G.friends ? G.friends.bySlot(+c.slice(5)) : null;
-  b.textContent = c === 'enter' ? `🏠 ${S.profile.houseName} 들어가기` : c === 'enterVilla' ? '🌿 별장 들어가기' : c === 'enterCave' ? '🕳️ 동굴 들어가기' : c === 'exitCave' ? '☀️ 동굴 나가기' : c === 'wake' ? '☀️ 일어나기' :  bf ? `🔔 ${bf.name}네 초인종` : '🚪 나가기';
+  b.textContent = c === 'enter' ? `🏠 ${S.profile.houseName} 들어가기` : c === 'enterVilla' ? '🌿 별장 들어가기' : c === 'enterCave' ? '🕳️ 동굴 들어가기' : c === 'boat' ? '⛵ 배 타기' : c === 'fish0' ? '🎣 낚시하기' : c === 'fish1' ? '🎣 기다려요…' : c === 'fish2' ? '❗ 지금 당겨요!' : c === 'exitCave' ? '☀️ 동굴 나가기' : c === 'wake' ? '☀️ 일어나기' :  bf ? `🔔 ${bf.name}네 초인종` : '🚪 나가기';
 }
 
 resize();
@@ -2009,4 +2098,4 @@ frame();
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 테스트용 핸들 (개발자 도구에서 사용)
-window.__T = { bagPut, bagTake, bagPanel, boxPanel, enterCave, exitCave, mineOre, renderer, updatePlace, hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel, amHost, visitFriend, leaveVisit, ringBell, mapPanel, wakeUp };
+window.__T = { boardBoat, leaveBoat, fishPress, tankPanel, bagPut, bagTake, bagPanel, boxPanel, enterCave, exitCave, mineOre, renderer, updatePlace, hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel, amHost, visitFriend, leaveVisit, ringBell, mapPanel, wakeUp };

@@ -308,6 +308,19 @@ export function makeFurniture(id, color = 0xffb3c8, data = {}) {
       }
       break;
     }
+    case 'tank': {
+      // 26.12.10 5단계 : 수조 (물고기는 main에서 넣고 헤엄침). 받침 색은 고른 색
+      box(1.7, 0.6, 0.8, color, 0, 0.3, 0);
+      box(1.74, 0.06, 0.84, 0xffffff, 0, 0.62, 0);
+      const water = mesh(new THREE.BoxGeometry(1.56, 0.86, 0.66), 0x7fd8f0, { transparent: true, opacity: 0.38, depthWrite: false }); water.position.set(0, 1.1, 0); water.userData.noOutline = true; g.add(water);
+      const glass = mesh(new THREE.BoxGeometry(1.64, 0.96, 0.74), 0xe0f8ff, { transparent: true, opacity: 0.16, depthWrite: false }); glass.position.set(0, 1.13, 0); glass.userData.noOutline = true; g.add(glass);
+      box(1.56, 0.08, 0.66, 0xf2e0a8, 0, 0.7, 0);
+      for (const [x, h, c] of [[-0.6, 0.45, 0x4fb34f], [-0.48, 0.3, 0x6fd06f], [0.58, 0.38, 0x4fb34f]]) { const w = mesh(new THREE.CylinderGeometry(0.03, 0.05, h, 5), c); w.position.set(x, 0.74 + h / 2, -0.15); g.add(w); }
+      sph(0.08, 0xff9ab0, 0.4, 0.78, 0.12); sph(0.06, 0xb8a8ff, -0.2, 0.77, 0.18);
+      box(1.68, 0.05, 0.78, 0x3a4a5a, 0, 1.62, 0);
+      g.userData.tankBox = { cy: 1.1, cz: 0, w: 1.5, h: 0.75, d: 0.6 };
+      r = 0.95; break;
+    }
     case 'storebox': {
       // 26.12.10 4차 : 보관 상자 (톡 하면 봉지 물건을 넣고 꺼냄). 뚜껑은 고른 색
       const wood = 0xb57a48;

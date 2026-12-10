@@ -3,6 +3,7 @@ import { mesh } from './utils.js';
 import { ORES } from './cave.js';
 import { makeBerryMesh, BERRY_NAMES } from './berries.js';
 import { makeDandelionMesh } from './dandelions.js';
+import { FISH, makeFishMesh } from './fish.js';
 
 // 26.12.10 따님 4차 4단계 : 🛍️ 봉지(늘 들고 다님)와 🗃️ 보관 상자(집 가구). 모으는 재미 (쓰임은 없음, 따님 결정)
 // 물건 이름 : 'shell' 조개, 'dandelion' 민들레, 'berry:색' 열매, 'ore:종류' 광석
@@ -14,10 +15,11 @@ export function itemInfo(key) {
   const [k, v] = key.split(':');
   if (k === 'berry') return { name: `${BERRY_NAMES[v] || ''} 열매`, emo: BERRY_EMO[v] || '🫐' };
   if (k === 'ore' && ORES[v]) return { name: ORES[v].name, emo: ORES[v].emo };
+  if (k === 'fish' && FISH[v]) return { name: FISH[v].name, emo: FISH[v].emo };
   return { name: key, emo: '❔' };
 }
 // 보기 좋은 순서 : 조개, 민들레, 열매, 광석
-const ORDER = k => k === 'shell' ? 0 : k === 'dandelion' ? 1 : k.startsWith('berry') ? 2 : 3;
+const ORDER = k => k === 'shell' ? 0 : k === 'dandelion' ? 1 : k.startsWith('berry') ? 2 : k.startsWith('fish') ? 3 : 4;
 export function listItems(store) {
   return Object.entries(store || {}).filter(([, n]) => n > 0).sort((a, b) => ORDER(a[0]) - ORDER(b[0]) || a[0].localeCompare(b[0]));
 }
@@ -53,6 +55,7 @@ export function carryFor(key) {
   const [k, v] = key.split(':');
   if (k === 'berry') return { kind: 'berry', obj: makeBerryMesh(v), data: { color: v } };
   if (key === 'shell') return { kind: 'item', obj: makeShellMesh(), data: { key } };
+  if (k === 'fish') { const m = makeFishMesh(v); m.scale.setScalar(0.8); return { kind: 'item', obj: m, data: { key } }; }
   return { kind: 'item', obj: makeOreMesh(v), data: { key } };
 }
 // 손에 든 것의 봉지 이름 (봉지에 못 넣는 것이면 null)

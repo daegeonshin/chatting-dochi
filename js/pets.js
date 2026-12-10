@@ -4,7 +4,7 @@ import { mesh, mat, blobShadow, makeLabel, emojiSprite, rand, angleLerp, clamp }
 import { PETS, homeFor } from './data.js';
 import { MEADOW, height, inMeadow } from './world.js';
 import { sfx } from './audio.js';
-import { CAR_SEATS } from './vehicles.js';
+import { CAR_SEATS, BOAT_SEATS } from './vehicles.js';
 
 const S = (r, w = 14, h = 10) => new THREE.SphereGeometry(r, w, h);
 const HOUR = 3600 * 1000;
@@ -335,7 +335,8 @@ export class Pet {
   get onGround() { return !['perch', 'fly', 'carried', 'climb', 'climbGo', 'inHome', 'sleep', 'car'].includes(this.sub); }
   // 26.12.10 자동차 뒷자리 : 산책 중인 동물 4마리까지 (앵무새가 어깨에 있으면 그대로). 자리가 있으면 true
   sitInCar(player) {
-    const seat = this.mode === 'walk' && player.riding === 'car' && this.sub !== 'perch' && this.sub !== 'carried' ? CAR_SEATS[this.walkIdx || 0] : null;
+    const seats = player.riding === 'car' ? CAR_SEATS : player.riding === 'boat' ? BOAT_SEATS : null; // 26.12.10 배에도 탐
+    const seat = seats && this.mode === 'walk' && this.sub !== 'perch' && this.sub !== 'carried' ? seats[this.walkIdx || 0] : null;
     if (!seat) { if (this.sub === 'car') { this.sub = 'follow'; this.pos.y = this.hgt(this.pos.x, this.pos.z); } return false; }
     if (this.sub !== 'car') { this.sub = 'car'; this.climbing = 0; this.target = null; }
     const pp = player.pos, s = Math.sin(player.yaw), c = Math.cos(player.yaw);

@@ -3,6 +3,7 @@ import { mesh } from './utils.js';
 
 // 탈것 모델 (앞쪽이 +z)
 export function makeVehicle(id) {
+  if (id === 'boat') return makeBoat();
   const g = new THREE.Group();
   g.userData.spin = [];
   if (id === 'bike') {
@@ -73,6 +74,24 @@ export function makeVehicle(id) {
   }
   return g;
 }
+// 26.12.10 5단계 : 작은 나무배 (돛 하나). 바다 위에서만 다님, 산책 중인 동물 4마리까지 (BOAT_SEATS)
+export function makeBoat() {
+  const g = new THREE.Group(); g.userData.spin = [];
+  const wood = 0xc4925f, dark = 0x8a6240;
+  const hull = mesh(new THREE.BoxGeometry(1.7, 0.55, 3.4), 0x3a8fd0); hull.position.y = 0.28; g.add(hull);
+  const bow = mesh(new THREE.ConeGeometry(0.85, 1.2, 4), 0x3a8fd0); bow.rotation.set(Math.PI / 2, Math.PI / 4, 0); bow.scale.set(1, 1, 0.45); bow.position.set(0, 0.28, 2.3); g.add(bow);
+  const rim = mesh(new THREE.BoxGeometry(1.8, 0.1, 3.5), 0xffffff); rim.position.y = 0.58; g.add(rim);
+  const floor = mesh(new THREE.BoxGeometry(1.5, 0.06, 3.2), wood); floor.position.y = 0.5; g.add(floor);
+  for (const z of [0.9, -0.2, -1.2]) { const b = mesh(new THREE.BoxGeometry(1.5, 0.08, 0.35), dark); b.position.set(0, 0.62, z); g.add(b); }
+  const mast = mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.2, 6), 0xf2efe6); mast.position.set(0, 2.1, 1.2); g.add(mast);
+  const s = new THREE.Shape(); s.moveTo(0, 0); s.lineTo(0, 2.6); s.lineTo(-1.5, 0); s.lineTo(0, 0);
+  const sail = mesh(new THREE.ShapeGeometry(s), 0xfff4e0, { side: THREE.DoubleSide }); sail.rotation.y = Math.PI / 2; sail.position.set(0, 0.85, 1.15); g.add(sail);
+  const flag = mesh(new THREE.BoxGeometry(0.03, 0.25, 0.4), 0xff5a7a); flag.position.set(0, 3.55, 1.0); g.add(flag);
+  const rod = mesh(new THREE.CylinderGeometry(0.02, 0.025, 1.6, 5), dark); rod.position.set(0.7, 1.0, 0.2); rod.rotation.x = 0.9; g.add(rod);
+  g.userData.seatY = 0.4; g.userData.seatZ = 0.0;
+  return g;
+}
+export const BOAT_SEATS = [[-0.4, 0.55, -0.9], [0.4, 0.55, -0.9], [-0.4, 0.55, -1.4], [0.4, 0.55, -1.4]];
 // 자동차 뒷자리 (자동차 기준 위치 : 옆 x, 높이 y, 앞뒤 z)
 export const CAR_SEATS = [[-0.42, 0.94, -0.55], [0.42, 0.94, -0.55], [-0.42, 0.94, -1.2], [0.42, 0.94, -1.2]];
 

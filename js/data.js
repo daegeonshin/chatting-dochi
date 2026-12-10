@@ -98,6 +98,8 @@ export const VEHICLES = [
   { id: 'bike', name: '자전거', emo: '🚲', speed: 12 },
   { id: 'car', name: '자동차', emo: '🚗', speed: 15, roadSpeed: 20, seats: 4 },
   { id: 'plane', name: '비행기', emo: '✈️', speed: 26 },
+  // 26.12.10 5단계 : 배는 바닷가 선착장에서만 탐 (탈것 메뉴에는 안 나옴)
+  { id: 'boat', name: '배', emo: '⛵', speed: 8, hidden: true },
 ];
 
 // 집 꾸미기 가구
@@ -120,7 +122,8 @@ export const FURNITURE = [
   { id: 'sapling', name: '작은 나무', emo: '🌱' },
   { id: 'pond', name: '연못', emo: '💧' },
   { id: 'banana', name: '바나나 (원숭이 밥)', emo: '🍌' },
-  { id: 'storebox', name: '보관 상자', emo: '🗃️' }, // 26.12.10 4차 : 봉지 물건을 넣고 꺼냄
+  { id: 'storebox', name: '보관 상자', emo: '🗃️' },
+  { id: 'tank', name: '수조', emo: '🐠' }, // 26.12.10 5단계 : 잡은 물고기 키우기 // 26.12.10 4차 : 봉지 물건을 넣고 꺼냄
 ];
 export const FURN_COLORS = [0xffb3c8, 0x8fd3ff, 0xc9a7ff, 0xffd84d, 0x8fdc8f, 0xffffff, 0xc89060];
 

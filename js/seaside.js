@@ -9,6 +9,38 @@ import { mergeGeos, height as worldHeight } from './world.js';
 export const SEA = { x: 290, z: 0 };
 export const isSea = x => x > 165;
 const WY = -0.4; // 바닷물 높이
+// 26.12.10 5단계 : 배 타는 곳 (선착장 가로 데크 끝) 과 배 높이, 배가 다닐 수 있는 곳
+export const SEA_WY = WY;
+export const BOAT_Y = WY - 0.08;
+const BOAT_DOCK = { x: 10, z: 46.5 };
+const deep1 = (lx, lz) => seaHeight(lx, lz) < -0.85;
+const deepAt = (lx, lz) => deep1(lx, lz) && deep1(lx + 1.3, lz) && deep1(lx - 1.3, lz) && deep1(lx, lz + 1.6) && deep1(lx, lz - 1.6); // 배 몸통 둘레까지
+const lastBoat = { x: 0, z: 0 };
+export function boatCollide(pos) {
+  let lx = clamp(pos.x - SEA.x, -118, 108), lz = clamp(pos.z - SEA.z, -74, 124);
+  for (const c of COL.circles) { // 매어 둔 배, 등대 기둥
+    const dx = pos.x - c.x, dz = pos.z - c.z, rr = c.r + 1.0;
+    if (Math.abs(dx) > rr || Math.abs(dz) > rr) continue;
+    const d = Math.hypot(dx, dz); if (d < rr && d > 1e-6) { lx = c.x - SEA.x + dx / d * rr; lz = c.z - SEA.z + dz / d * rr; }
+  }
+  if (!deepAt(lx, lz)) {
+    // 땅, 모래톱, 방파제, 선착장에는 못 올라감 : x만, z만 바꿔 보고 안 되면 제자리
+    if (deepAt(lx, lastBoat.z)) lz = lastBoat.z; else if (deepAt(lastBoat.x, lz)) lx = lastBoat.x; else { lx = lastBoat.x; lz = lastBoat.z; }
+  }
+  lastBoat.x = lx; lastBoat.z = lz;
+  pos.x = lx + SEA.x; pos.z = lz + SEA.z;
+}
+export function boatStart() { lastBoat.x = BOAT_DOCK.x; lastBoat.z = BOAT_DOCK.z; return { x: BOAT_DOCK.x + SEA.x, z: BOAT_DOCK.z + SEA.z }; }
+// 배에서 내릴 땅 (가까운 걸을 수 있는 곳, 없으면 null)
+export function landNear(wx, wz, maxR = 4.5) {
+  for (let r = 1.2; r <= maxR; r += 0.6) for (let k = 0; k < 20; k++) {
+    const a = k / 20 * Math.PI * 2, lx = wx - SEA.x + Math.cos(a) * r, lz = wz - SEA.z + Math.sin(a) * r;
+    if (seaHeight(lx, lz) > -0.25) return { x: lx + SEA.x, z: lz + SEA.z };
+  }
+  return null;
+}
+// 배 타는 곳 가까이 (선착장 가로 데크 위)
+export const atBoatDock = (wx, wz) => { const lx = wx - SEA.x, lz = wz - SEA.z; return lx > 2 && lx < 20 && lz > 39 && lz < 44; };
 const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const lerp = (a, b, t) => a + (b - a) * t;
 
@@ -298,6 +330,7 @@ export class SeaTown {
       if (p.x1 - p.x0 > 6) for (let x = p.x0 + 1; x < p.x1; x += 3) { const post = mesh(new THREE.CylinderGeometry(0.16, 0.16, 3, 6), 0x8a6240); post.position.set(x, p.y - 1.4, p.z1 - 0.2); st.add(post); }
     }
     this.label(this.group, '⚓ 선착장', 9.7, 3, 16, '#ffffff', 'rgba(140,90,50,0.9)', 0.9);
+    this.label(this.group, '⛵ 배 타는 곳 🎣', BOAT_DOCK.x, 3.2, 41.5, '#ffffff', 'rgba(40,130,200,0.92)', 0.9);
     // 밧줄 더미, 상자, 부표
     for (const [x, z] of [[10.5, 20], [9, 36], [17, 41.6]]) { const rope = mesh(new THREE.TorusGeometry(0.35, 0.12, 6, 12), 0xd8b77a); rope.rotation.x = Math.PI / 2; rope.position.set(x, 0.65, z); st.add(rope); }
     for (const [x, z, c] of [[9, 26, 0x3a7fd0], [9.3, 26.8, 0xd04a3a], [10.5, 31, 0xc08a55]]) { const cr = crate(c); cr.position.set(x, 0.55 + 0.3, z); st.add(cr); }

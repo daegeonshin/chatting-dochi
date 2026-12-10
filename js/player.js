@@ -25,7 +25,7 @@ export class Player {
   get flying() { return this.riding === 'plane' && this.pos.y - this._ground > 0.6; }
 
   jump() {
-    if (this.riding === 'bike' || this.riding === 'plane' || this.riding === 'car') return;
+    if (this.riding === 'bike' || this.riding === 'plane' || this.riding === 'car' || this.riding === 'boat') return;
     if (this.onGround) { this.vy = 8.6; this.onGround = false; this.jumps = 1; this.airBoost = 1; sfx.jump(); return true; }
     if (this.jumps === 1 && !this.riding) { this.vy = 11; this.jumps = 2; this.airBoost = 1.75; sfx.jump2(); return true; }
     return false;
