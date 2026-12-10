@@ -453,7 +453,7 @@ export class SeaTown {
   }
   refreshClams() { for (const g of this.clams) { const t = this.S.clams[g.userData.clam.key]; g.visible = !t || Date.now() - t > 4 * 60000; } }
   tapTargets() { return [this.chest, ...this.clams.filter(c => c.visible)]; }
-  pickClam(g) { if (!g.visible) return false; this.S.clams[g.userData.clam.key] = Date.now(); g.visible = false; this.S.shells = (this.S.shells || 0) + 1; return true; }
+  pickClam(g) { if (!g.visible) return false; this.S.clams[g.userData.clam.key] = Date.now(); g.visible = false; return true; } // 26.12.10 4차 : 주운 조개는 손에 듦 (봉지에 넣으면 가져감)
   openChest() { this.lidOpen = !this.lidOpen; this.lid.rotation.x = this.lidOpen ? -1.6 : 0; return this.lidOpen; }
 
   update(dt, t, night) {

@@ -308,6 +308,18 @@ export function makeFurniture(id, color = 0xffb3c8, data = {}) {
       }
       break;
     }
+    case 'storebox': {
+      // 26.12.10 4차 : 보관 상자 (톡 하면 봉지 물건을 넣고 꺼냄). 뚜껑은 고른 색
+      const wood = 0xb57a48;
+      box(1.3, 0.7, 0.85, wood, 0, 0.35, 0);
+      for (const x of [-0.45, 0, 0.45]) box(0.06, 0.72, 0.87, 0x8a5a30, x, 0.35, 0);
+      box(1.36, 0.22, 0.9, color, 0, 0.8, 0);
+      const lidTop = mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.36, 14, 1, false, 0, Math.PI), color); lidTop.rotation.z = Math.PI / 2; lidTop.scale.set(1, 1, 1); lidTop.position.set(0, 0.9, 0); g.add(lidTop);
+      box(1.4, 0.06, 0.94, 0xffd23a, 0, 0.7, 0);
+      box(0.2, 0.24, 0.06, 0xffd23a, 0, 0.66, 0.46);
+      sph(0.04, 0x8a5a20, 0, 0.62, 0.5);
+      r = 0.75; break;
+    }
     case 'nest': {
       cyl(0.32, 0.25, 0.25, 0xc8905a, 0, 0.12, 0, 12);
       const ring = mesh(new THREE.TorusGeometry(0.36, 0.13, 8, 18), 0x9a6a44); ring.rotation.x = Math.PI / 2; ring.position.y = 0.32; g.add(ring);

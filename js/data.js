@@ -120,6 +120,7 @@ export const FURNITURE = [
   { id: 'sapling', name: '작은 나무', emo: '🌱' },
   { id: 'pond', name: '연못', emo: '💧' },
   { id: 'banana', name: '바나나 (원숭이 밥)', emo: '🍌' },
+  { id: 'storebox', name: '보관 상자', emo: '🗃️' }, // 26.12.10 4차 : 봉지 물건을 넣고 꺼냄
 ];
 export const FURN_COLORS = [0xffb3c8, 0x8fd3ff, 0xc9a7ff, 0xffd84d, 0x8fdc8f, 0xffffff, 0xc89060];
 

@@ -273,9 +273,11 @@ export class Cave {
     if (d.hits < HITS) return { done: false, left: HITS - d.hits };
     g.visible = false; d.hits = 0;
     this.S.oreT[d.key] = Date.now();
-    this.S.ores[d.kind] = (this.S.ores[d.kind] || 0) + 1;
+    // 26.12.10 4차 : 캔 광석은 바로 🛍️ 봉지로
+    if (!this.S.bag) this.S.bag = {};
+    const bk = 'ore:' + d.kind; this.S.bag[bk] = (this.S.bag[bk] || 0) + 1;
     this.floaters.add(ORES[d.kind].emo, new THREE.Vector3(g.position.x, 1.1, g.position.z), 0.6);
-    return { done: true, kind: d.kind, count: this.S.ores[d.kind] };
+    return { done: true, kind: d.kind, count: this.S.bag[bk] };
   }
 
   // 카메라가 바위벽 속에 묻히지 않게 : 길에서 이만큼까지만

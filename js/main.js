@@ -26,6 +26,7 @@ import { Dandelions, makeDandelionMesh } from './dandelions.js';
 import { SeaTown, SEA, isSea } from './seaside.js';
 import { Cave, ORES, CAVE_START, CAVE_ROOF } from './cave.js';
 import { Road, ROAD_START } from './road.js';
+import { itemInfo, listItems, countAll, addTo, takeFrom, migrateBag, makeShellMesh, carryFor, keyOfCarry } from './bag.js';
 import { Baseball, MINI_GAMES } from './minigames.js';
 import { SAPLING_WATER, MAGPIE_COLORS } from './data.js';
 import { Wildlife } from './wildlife.js';
@@ -38,7 +39,7 @@ import { unpackStyle } from './data.js';
 import { SLOTS } from './world.js';
 
 const S = load();
-migrateHouse(S); migrateHouse3(S); migrateVilla(S); // 넓은 집으로 이사, 화장실과 주방 없앰, 비닐하우스는 별장으로 (예전 가구 자리 옮김)
+migrateHouse(S); migrateHouse3(S); migrateVilla(S); migrateBag(S); // 26.12.10 조개, 광석 숫자는 🛍️ 봉지로 // 넓은 집으로 이사, 화장실과 주방 없앰, 비닐하우스는 별장으로 (예전 가구 자리 옮김)
 if (S.room) setHouseSlot(S.room.slot); // 친구 방에서는 내 집이 방에서 맡은 자리에 있음
 G_SLOT.v = S.room ? S.room.slot : 0;
 const persist = () => {
@@ -655,9 +656,10 @@ function frontSpot() {
 }
 function dropCarry() {
   const c = G.carry; if (!c) return;
+  if (c.kind === 'item') { bagPut(); return; }
   const inHouse = G.mode === 'house';
   // 26.12.10 동굴 안에서는 펫만 내려놓음 (새, 알, 오리는 동굴 밖에서)
-  if (G.mode === 'cave' && !['pet', 'dandelion', 'berry'].includes(c.kind)) { toast('동굴 밖에 나가서 내려놓아요 ☀️'); return; }
+  if (G.mode === 'cave' && !['pet', 'dandelion', 'berry', 'item'].includes(c.kind)) { toast('동굴 밖에 나가서 내려놓아요 ☀️'); return; }
   if (c.kind === 'egg') {
     if (!inHouse) {
       // 26.11.29 B : 밖에 둔 알은 사라짐 (한 번 더 눌러야 내려놓음)
@@ -759,12 +761,13 @@ function refreshButtons() {
   const p = G.player;
   if (!p) return;
   const r = p.riding;
-  $('btn-jump').style.display = (r === 'bike' || r === 'plane' || G.sleeping) ? 'none' : '';
+  $('btn-jump').style.display = (r === 'bike' || r === 'plane' || r === 'car' || G.sleeping) ? 'none' : '';
   $('btn-up').style.display = $('btn-down').style.display = r === 'plane' ? '' : 'none';
   $('btn-dismount').style.display = r ? '' : 'none';
   const sp = $('btn-special');
   const wk = G.pets && mainWalker();
-  $('btn-drop').style.display = G.carry ? '' : 'none';
+  $('btn-drop').style.display = G.carry && G.carry.kind !== 'item' ? '' : 'none';
+  $('btn-bagput').style.display = keyOfCarry(G.carry) ? '' : 'none';
   if (G.carry) $('btn-drop').textContent = G.carry.kind === 'egg' ? (G.mode === 'house' ? '🪺 둥지에 놓기' : G.carry.warned ? '⚠️ 진짜 내려놓기' : '⬇️ 내려놓기') : G.carry.kind === 'berry' ? '⬇️ 열매 버리기' : G.carry.kind === 'dandelion' ? '⬇️ 민들레 버리기' : '⬇️ 내려놓기';
   if (wk && G.mode === 'forest') { sp.style.display = ''; sp.textContent = wk.specialLabel(); sp.style.width = 'auto'; sp.style.padding = '0 14px'; sp.style.borderRadius = '29px'; sp.style.fontSize = '16px'; }
   else sp.style.display = 'none';
@@ -786,6 +789,60 @@ onPress($('btn-dismount'), () => {
   refreshButtons();
 });
 onPress($('btn-drop'), () => dropCarry());
+// ───────── 26.12.10 따님 4차 : 🛍️ 봉지와 🗃️ 보관 상자 (모으는 재미) ─────────
+const curScene = () => G.mode === 'house' ? G.house.scene : G.mode === 'cave' ? G.cave.scene : G.forest;
+function bagPut() {
+  const c = G.carry, key = keyOfCarry(c); if (!key) return;
+  if (c.obj && c.obj.parent) c.obj.parent.remove(c.obj);
+  G.carry = null; G.avatar.holding = false; sfx.place();
+  const n = addTo(S.bag, key), it = itemInfo(key);
+  toast(`🛍️ 봉지에 쏙! ${it.emo} ${it.name} ${n}개`, 2600);
+  refreshButtons(); persist();
+}
+onPress($('btn-bagput'), bagPut);
+function bagTake(key) {
+  if (G.carry) { toast('먼저 들고 있는 걸 내려놓아요'); return; }
+  if (G.player.riding) { toast('탈것에서 내려서 꺼내요'); return; }
+  if (!takeFrom(S.bag, key)) return;
+  const c = carryFor(key);
+  curScene().add(c.obj);
+  pickUp(c);
+  closePanel(); persist();
+  const it = itemInfo(key);
+  toast(`${it.emo} ${it.name}(을)를 꺼내 들었어요`);
+}
+function itemGrid(store, onPick, empty) {
+  const list = listItems(store);
+  if (!list.length) return el('div', 'p-info', empty);
+  const grid = el('div', 'grid');
+  for (const [k, n] of list) {
+    const it = itemInfo(k);
+    const card = el('div', 'card', `<div class="emo">${it.emo}</div><div>${it.name}</div><small>${n}개</small>`);
+    if (onPick) card.onclick = () => onPick(k);
+    grid.appendChild(card);
+  }
+  return grid;
+}
+function bagPanel() {
+  openPanel(`🛍️ 봉지 (모두 ${countAll(S.bag)}개)`, body => {
+    body.appendChild(itemGrid(S.bag, bagTake, '봉지가 비었어요. 조개, 열매, 민들레를 들고 🛍️ 봉지에 넣기를 눌러요. 동굴에서 캔 광석도 여기로 들어와요'));
+    body.appendChild(el('div', 'p-info', '물건을 누르면 손에 꺼내 들어요. 집에 🗃️ 보관 상자를 놓으면 봉지 물건을 넣어 둘 수 있어요'));
+  });
+}
+onPress($('btn-bag'), bagPanel);
+function boxPanel() {
+  openPanel(`🗃️ 보관 상자 (모두 ${countAll(S.box)}개)`, body => {
+    body.appendChild(el('div', 'p-info', '🛍️ 봉지 → 상자 : 누르면 하나씩 넣어요'));
+    body.appendChild(itemGrid(S.bag, k => { if (takeFrom(S.bag, k)) { addTo(S.box, k); sfx.place(); persist(); boxPanel(); } }, '봉지가 비었어요'));
+    if (countAll(S.bag)) {
+      const r = el('div', 'center'); const all = el('button', 'p-btn', '🛍️ 봉지 물건 모두 넣기');
+      all.onclick = () => { for (const [k, n] of listItems(S.bag)) { addTo(S.box, k, n); delete S.bag[k]; } sfx.happy(); persist(); boxPanel(); };
+      r.appendChild(all); body.appendChild(r);
+    }
+    body.appendChild(el('div', 'p-info', '🗃️ 상자 → 봉지 : 누르면 하나씩 꺼내요'));
+    body.appendChild(itemGrid(S.box, k => { if (takeFrom(S.box, k)) { addTo(S.bag, k); sfx.click(); persist(); boxPanel(); } }, '상자가 비었어요'));
+  });
+}
 onPress($('btn-special'), () => {
   const wk = mainWalker();
   if (!wk) return;
@@ -1464,7 +1521,7 @@ function mineOre(o) {
   if (!r.done) { if (r.left === 2) toast('⛏️ 톡! 두 번 더'); return; }
   const k = ORES[r.kind];
   sfx.happy();
-  toast(`${k.emo} ${k.name}(을)를 캤어요! (모두 ${r.count}개)`, 3000);
+  toast(`${k.emo} ${k.name}(을)를 캤어요! 🛍️ 봉지에 쏙 (${r.count}개)`, 3000);
   persist();
 }
 input.handlers.tap = (x, y) => {
@@ -1489,6 +1546,7 @@ input.handlers.tap = (x, y) => {
       targets.push(...(G.house.doorMeshes || []).map(d => d.root));
       targets.push(...G.ducks.tapTargets());
       targets.push(...G.house.items.filter(i => i.userData.kind === 'nest')); // 둥지 : 알 놓기, 톡톡 하면 알 들기
+      targets.push(...G.house.items.filter(i => i.userData.kind === 'storebox')); // 26.12.10 보관 상자
     }
     if (G.deco) targets.push(...G.house.items);
   } else if (G.mode === 'cave') targets.push(...G.cave.tapTargets());
@@ -1506,6 +1564,7 @@ input.handlers.tap = (x, y) => {
   }
   lastTap = { o: dbl ? null : o, t: now, x, y };
   if (o && o.userData.ore) { mineOre(o); return; }
+  if (o && o.userData.kind === 'storebox' && G.mode === 'house' && !G.deco) { if (!near(o.position, 4)) { toast('보관 상자에 가까이 가요 🗃️'); return; } sfx.door(); boxPanel(); return; }
 
   const pet = G.pets.find(p => p.root === o);
   if (pet) {
@@ -1550,7 +1609,15 @@ input.handlers.tap = (x, y) => {
     const at = o.getWorldPosition(new THREE.Vector3());
     if (!near(at, 5)) { toast('조금 더 가까이 가요'); return; }
     if (o.userData.chest) { sfx.happy(); toast(G.sea.openChest() ? '✨ 보물 상자를 열었어요! 반짝이는 진주가 들어 있어요' : '보물 상자를 닫았어요'); return; }
-    if (o.userData.clam && G.sea.pickClam(o)) { sfx.place(); toast(`🐚 조개를 주웠어요! (모두 ${S.shells}개)`); persist(); }
+    if (o.userData.clam) {
+      if (!near(o.getWorldPosition(new THREE.Vector3()), 6)) { toast('조개에 조금 더 가까이 가요 🐚'); return; }
+      if (G.carry) { toast('먼저 들고 있는 걸 내려놓아요'); return; }
+      if (G.player.riding) { toast('탈것에서 내려서 주워요'); return; }
+      if (!G.sea.pickClam(o)) return;
+      const sm = makeShellMesh(o.children[0] && o.children[0].material.color ? o.children[0].material.color.getHex() : 0xfff0e0); G.forest.add(sm);
+      pickUp({ kind: 'item', obj: sm, data: { key: 'shell' } });
+      toast('🐚 조개를 들었어요! 🛍️ 봉지에 넣기를 누르면 가져가요', 3200); persist();
+    }
     return;
   }
   if (wildRoots.includes(o) && G.wild.isDuck(o)) {
@@ -1942,4 +2009,4 @@ frame();
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // 테스트용 핸들 (개발자 도구에서 사용)
-window.__T = { enterCave, exitCave, mineOre, renderer, updatePlace, hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel, amHost, visitFriend, leaveVisit, ringBell, mapPanel, wakeUp };
+window.__T = { bagPut, bagTake, bagPanel, boxPanel, enterCave, exitCave, mineOre, renderer, updatePlace, hit, chatPanel, addChat, waterSapling, startMini, camera, input, G, S, startWalk, endWalk, enterHouse, exitHouse, sleep, createPet, persist, pickUp, dropCarry, applyWindowState, menuPanel, amHost, visitFriend, leaveVisit, ringBell, mapPanel, wakeUp };
